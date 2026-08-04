@@ -1686,20 +1686,22 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       if (firebaseUser) {
         const saved = getSession();
+        // Show cached profile instantly for a fast load…
         if (saved) {
           setCurrentUser(saved);
           setAuthReady(true);
-        } else {
-          const email = firebaseUser.email ?? '';
-          const usuario = email.includes('@vivens.local')
-            ? email.replace('@vivens.local', '')
-            : email.split('@')[0];
-          fsGetUsuarioByLogin(usuario)
-            .then((found) => {
-              if (found) { setSession(found); setCurrentUser(found); }
-            })
-            .finally(() => setAuthReady(true));
         }
+        // …but ALWAYS refresh from Firestore so assignment/role changes made by
+        // the admin take effect on reload without needing to log out first.
+        const email = firebaseUser.email ?? '';
+        const usuario = saved?.usuario ?? (email.includes('@vivens.local')
+          ? email.replace('@vivens.local', '')
+          : email.split('@')[0]);
+        fsGetUsuarioByLogin(usuario)
+          .then((found) => {
+            if (found) { setSession(found); setCurrentUser(found); }
+          })
+          .finally(() => setAuthReady(true));
       } else {
         setCurrentUser(null);
         setAuthReady(true);
