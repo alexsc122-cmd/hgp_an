@@ -15,10 +15,14 @@ function cellCls(outOfRange: boolean) {
 
 // ─── Shared footer ────────────────────────────────────────────────────────────
 
-function FooterFields({ footer, onFooterChange, readOnly }: {
+function FooterFields({ footer, onFooterChange, readOnly, canSignLocked }: {
   footer: FooterInfo;
   onFooterChange: (f: FooterInfo) => void;
   readOnly?: boolean;
+  // When true, the signature can still be added/changed even if the month is
+  // validated (read-only). Used so an admin can stamp a signature on an already
+  // closed month WITHOUT reverting it — the validation date stays intact.
+  canSignLocked?: boolean;
 }) {
   const [signing, setSigning] = useState(false);
   const fechaDisplay = footer.fecha
@@ -55,7 +59,7 @@ function FooterFields({ footer, onFooterChange, readOnly }: {
             <span className="text-xs text-gray-400 italic">Sin firma</span>
           )}
         </div>
-        {!readOnly && (
+        {(!readOnly || canSignLocked) && (
           <div className="flex gap-2">
             <button type="button" onClick={() => setSigning(true)} className="text-xs bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 rounded-lg font-semibold">
               ✍️ {footer.firma ? 'Volver a firmar' : 'Firmar'}
@@ -68,6 +72,9 @@ function FooterFields({ footer, onFooterChange, readOnly }: {
           </div>
         )}
       </div>
+      {readOnly && canSignLocked && (
+        <p className="footer-screen text-xs text-amber-600 mt-1">Mes cerrado: solo puedes agregar/actualizar la firma; el resto queda bloqueado.</p>
+      )}
       {signing && (
         <SignaturePad
           onSave={dataUrl => { onFooterChange({ ...footer, firma: dataUrl }); setSigning(false); }}
@@ -406,7 +413,7 @@ export function Anexo10Table({ entries, onChange, footer, onFooterChange, locked
         </table>
       </div>
 
-      <FooterFields footer={footer} onFooterChange={onFooterChange} readOnly={validated} />
+      <FooterFields footer={footer} onFooterChange={onFooterChange} readOnly={validated} canSignLocked={canUnlock} />
     </div>
   );
 }
@@ -633,7 +640,7 @@ export function Anexo11Table({ entries, onChange, footer, onFooterChange, locked
         </table>
       </div>
 
-      <FooterFields footer={footer} onFooterChange={onFooterChange} readOnly={validated} />
+      <FooterFields footer={footer} onFooterChange={onFooterChange} readOnly={validated} canSignLocked={canUnlock} />
     </div>
   );
 }
