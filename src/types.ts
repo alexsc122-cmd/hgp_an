@@ -51,6 +51,7 @@ export interface FooterInfo {
   revisadoPor: string;
   cargo: string;
   fecha: string;
+  firma?: string; // data URL (PNG) de la firma electrónica dibujada
 }
 
 export interface MesValidacion {

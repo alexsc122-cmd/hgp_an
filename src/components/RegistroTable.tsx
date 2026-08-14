@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { DailyEntry, RefrigDailyEntry } from '../types';
+import { useEffect, useRef, useState } from 'react';
+import { DailyEntry, RefrigDailyEntry, FooterInfo } from '../types';
 import {
   calcProm,
   monthlyAverage,
@@ -7,6 +7,7 @@ import {
   isOutOfRangeHum10,
   isOutOfRangeTemp11,
 } from '../utils/calculations';
+import SignaturePad from './SignaturePad';
 
 function cellCls(outOfRange: boolean) {
   return outOfRange ? 'bg-red-100 text-red-700 font-semibold' : '';
@@ -15,10 +16,11 @@ function cellCls(outOfRange: boolean) {
 // ─── Shared footer ────────────────────────────────────────────────────────────
 
 function FooterFields({ footer, onFooterChange, readOnly }: {
-  footer: { revisadoPor: string; cargo: string; fecha: string };
-  onFooterChange: (f: { revisadoPor: string; cargo: string; fecha: string }) => void;
+  footer: FooterInfo;
+  onFooterChange: (f: FooterInfo) => void;
   readOnly?: boolean;
 }) {
+  const [signing, setSigning] = useState(false);
   const fechaDisplay = footer.fecha
     ? new Date(footer.fecha + 'T12:00:00').toLocaleDateString('es-EC', { day: '2-digit', month: 'long', year: 'numeric' })
     : '';
@@ -43,6 +45,36 @@ function FooterFields({ footer, onFooterChange, readOnly }: {
         ))}
       </div>
 
+      {/* Screen: electronic signature */}
+      <div className="footer-screen mt-4 flex items-center gap-4">
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-semibold text-teal-800 uppercase tracking-wide">Firma electrónica</span>
+          {footer.firma ? (
+            <img src={footer.firma} alt="Firma" className="h-16 border border-teal-200 rounded-lg bg-white px-2" />
+          ) : (
+            <span className="text-xs text-gray-400 italic">Sin firma</span>
+          )}
+        </div>
+        {!readOnly && (
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setSigning(true)} className="text-xs bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 rounded-lg font-semibold">
+              ✍️ {footer.firma ? 'Volver a firmar' : 'Firmar'}
+            </button>
+            {footer.firma && (
+              <button type="button" onClick={() => onFooterChange({ ...footer, firma: undefined })} className="text-xs text-red-600 hover:text-red-800 font-semibold">
+                Borrar
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {signing && (
+        <SignaturePad
+          onSave={dataUrl => { onFooterChange({ ...footer, firma: dataUrl }); setSigning(false); }}
+          onCancel={() => setSigning(false)}
+        />
+      )}
+
       {/* Print: professional signature block */}
       <div className="footer-print hidden" style={{
         marginTop: '12px',
@@ -54,7 +86,9 @@ function FooterFields({ footer, onFooterChange, readOnly }: {
       }}>
         {/* Left: Responsable */}
         <div style={{ textAlign: 'center', flex: 1 }}>
-          <div style={{ height: '32px' }} />{/* space for physical signature */}
+          {footer.firma
+            ? <img src={footer.firma} alt="Firma" style={{ height: '32px', margin: '0 auto', display: 'block', objectFit: 'contain' }} />
+            : <div style={{ height: '32px' }} />/* space for physical signature */}
           <div style={{ borderTop: '1px solid #134e4a', width: '75%', margin: '0 auto 4px' }} />
           <div style={{ fontSize: '8px', fontWeight: 700, color: '#134e4a' }}>{footer.revisadoPor || '________________________'}</div>
           {footer.cargo && <div style={{ fontSize: '7px', color: '#0f766e', marginTop: '1px' }}>{footer.cargo}</div>}
@@ -95,8 +129,8 @@ function FooterFields({ footer, onFooterChange, readOnly }: {
 interface Anexo10TableProps {
   entries: DailyEntry[];
   onChange: (entries: DailyEntry[]) => void;
-  footer: { revisadoPor: string; cargo: string; fecha: string };
-  onFooterChange: (f: { revisadoPor: string; cargo: string; fecha: string }) => void;
+  footer: FooterInfo;
+  onFooterChange: (f: FooterInfo) => void;
   lockedDays: Set<number>;
   onLockedDaysChange: (locked: Set<number>) => void;
   currentUserName?: string;
@@ -382,8 +416,8 @@ export function Anexo10Table({ entries, onChange, footer, onFooterChange, locked
 interface Anexo11TableProps {
   entries: RefrigDailyEntry[];
   onChange: (entries: RefrigDailyEntry[]) => void;
-  footer: { revisadoPor: string; cargo: string; fecha: string };
-  onFooterChange: (f: { revisadoPor: string; cargo: string; fecha: string }) => void;
+  footer: FooterInfo;
+  onFooterChange: (f: FooterInfo) => void;
   lockedDays: Set<number>;
   onLockedDaysChange: (locked: Set<number>) => void;
   currentUserName?: string;
