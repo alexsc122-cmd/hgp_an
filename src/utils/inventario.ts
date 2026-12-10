@@ -14,7 +14,38 @@ export interface Producto {
   stockMinimo: number;
   activo: boolean;
   creadoEn: string;
+  // ── Etiquetado seguro (Acuerdo MSP 00046-2019) ──
+  codigoATC?: string;
+  formaFarmaceutica?: string;   // Sólido oral, Líquido parenteral…
+  envasePrimario?: string;      // Ampolla x 5 mililitros
+  altoRiesgo?: boolean;
+  lasa?: boolean;
+  electrolito?: boolean;
 }
+
+export const FORMAS_FARMACEUTICAS = [
+  'Sólido oral', 'Líquido oral', 'Líquido parenteral', 'Sólido parenteral', 'Semisólido cutáneo',
+  'Líquido cutáneo', 'Líquido oftálmico', 'Líquido ótico', 'Líquido nasal', 'Inhalador', 'Supositorio', 'Óvulo',
+];
+
+export type Distintivo = 'electrolito' | 'altoRiesgo' | 'lasa' | null;
+
+/** Precedencia según el manual: electrolito concentrado > alto riesgo > LASA. */
+export function distintivo(p: Producto): Distintivo {
+  if (p.electrolito) return 'electrolito';
+  if (p.altoRiesgo) return 'altoRiesgo';
+  if (p.lasa) return 'lasa';
+  return null;
+}
+
+/** Colores oficiales (RGB) del manual. */
+export const COLOR_NORMA = {
+  altoRiesgo: 'rgb(225,112,37)',   // PANTONE 1655 CP
+  electrolito: 'rgb(89,176,48)',   // PANTONE 369 CP
+  lasa: 'rgb(48,127,226)',         // PANTONE 2727 C
+  caducaRojo: 'rgb(229,48,31)',    // PANTONE P 46-8 C — 2 meses
+  caducaAmarillo: 'rgb(255,199,44)', // PANTONE P 123 C — 4 meses
+};
 
 export interface Lote {
   id: string;
@@ -75,24 +106,30 @@ export function diasParaVencer(vencimiento: string, hoy = new Date()): number {
   return Math.round((v.getTime() - h.getTime()) / 86400000);
 }
 
-export type Semaforo = 'vencido' | 'rojo' | 'ambar' | 'amarillo' | 'ok';
+/** Semáforo alineado al manual (7.3.10): rojo ≤ 2 meses, amarillo ≤ 4 meses. */
+export type Semaforo = 'vencido' | 'rojo' | 'amarillo' | 'ok';
 
 export function semaforo(vencimiento: string): Semaforo {
   const d = diasParaVencer(vencimiento);
   if (d < 0) return 'vencido';
-  if (d <= 30) return 'rojo';
-  if (d <= 60) return 'ambar';
-  if (d <= 90) return 'amarillo';
+  if (d <= 60) return 'rojo';
+  if (d <= 120) return 'amarillo';
   return 'ok';
 }
 
 export const SEMAFORO_INFO: Record<Semaforo, { label: string; cls: string }> = {
-  vencido:  { label: 'Vencido',   cls: 'bg-gray-800 text-white' },
-  rojo:     { label: '≤ 30 días', cls: 'bg-red-100 text-red-800 border border-red-200' },
-  ambar:    { label: '≤ 60 días', cls: 'bg-orange-100 text-orange-800 border border-orange-200' },
-  amarillo: { label: '≤ 90 días', cls: 'bg-yellow-100 text-yellow-800 border border-yellow-200' },
-  ok:       { label: '> 90 días', cls: 'bg-green-100 text-green-800 border border-green-200' },
+  vencido:  { label: 'Vencido',    cls: 'bg-slate-800 text-white' },
+  rojo:     { label: '≤ 2 meses',  cls: 'bg-red-100 text-red-800 border border-red-200' },
+  amarillo: { label: '≤ 4 meses',  cls: 'bg-yellow-100 text-yellow-800 border border-yellow-200' },
+  ok:       { label: '> 4 meses',  cls: 'bg-green-100 text-green-800 border border-green-200' },
 };
+
+const MESES_TXT = ['ENERO','FEBRERO','MARZO','ABRIL','MAYO','JUNIO','JULIO','AGOSTO','SEPTIEMBRE','OCTUBRE','NOVIEMBRE','DICIEMBRE'];
+/** "30 OCTUBRE 2019" (formato de la etiqueta CADUCA). */
+export function fechaCaduca(v: string): string {
+  const [y, m, d] = v.split('-').map(Number);
+  return `${d} ${MESES_TXT[(m || 1) - 1]} ${y}`;
+}
 
 export function fmtFecha(v: string): string {
   if (!v) return '';

@@ -1,14 +1,27 @@
-import { useMemo, useRef, useState } from 'react';
+import { CSSProperties, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useReactToPrint } from 'react-to-print';
-import { Producto, Lote, diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha } from '../utils/inventario';
+import {
+  Producto, Lote, diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha, fechaCaduca,
+  distintivo, COLOR_NORMA,
+} from '../utils/inventario';
 
 export const urlEtiqueta = (productoId: string) =>
   `${window.location.origin}/?etiqueta=${encodeURIComponent(productoId)}`;
 
-const nombre = (p: Producto) => [p.nombre, p.concentracion].filter(Boolean).join(' ');
-
 // ─── Etiqueta virtual (lo que se ve al escanear el QR de la percha) ───────────
+
+function Circulo({ p }: { p: Producto }) {
+  const d = distintivo(p);
+  if (!d) return null;
+  const col = d === 'electrolito' ? COLOR_NORMA.electrolito : d === 'altoRiesgo' ? COLOR_NORMA.altoRiesgo : COLOR_NORMA.lasa;
+  return (
+    <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-white" style={{ color: col }}>
+      <span className="w-2.5 h-2.5 rounded-full" style={{ background: col }} />
+      {d === 'electrolito' ? 'ELECTROLITO CONCENTRADO · DILUIR' : d === 'altoRiesgo' ? 'ALTO RIESGO' : 'LASA'}
+    </span>
+  );
+}
 
 export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada }: {
   producto: Producto | undefined;
@@ -20,11 +33,10 @@ export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada 
   if (!producto) {
     return (
       <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-        <div className="bg-white rounded-3xl p-8 text-center max-w-sm">
-          <div className="text-5xl mb-3">🔍</div>
+        <div className="bg-white rounded-2xl p-8 text-center max-w-sm">
           <p className="font-bold text-slate-800">Etiqueta no encontrada</p>
           <p className="text-sm text-slate-500 mt-1">El producto de este QR ya no existe en el catálogo.</p>
-          <button onClick={onClose} className="mt-5 px-5 py-2 rounded-xl bg-slate-900 text-white font-semibold">Cerrar</button>
+          <button onClick={onClose} className="mt-5 px-5 py-2 rounded-lg bg-teal-700 text-white font-semibold">Cerrar</button>
         </div>
       </div>
     );
@@ -33,69 +45,60 @@ export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada 
   const ls = lotes.filter(l => l.productoId === producto.id && l.cantidad > 0)
     .sort((a, b) => a.vencimiento.localeCompare(b.vencimiento));
   const total = ls.reduce((s, l) => s + l.cantidad, 0);
-  const vigentes = ls.filter(l => diasParaVencer(l.vencimiento) >= 0);
-  const proximo = vigentes[0];
+  const proximo = ls.find(l => diasParaVencer(l.vencimiento) >= 0);
   const estado = ls.length === 0 ? 'vacio' : proximo ? semaforo(proximo.vencimiento) : 'vencido';
   const cabecera: Record<string, string> = {
-    vacio: 'bg-slate-600',
-    vencido: 'bg-slate-800',
-    rojo: 'bg-red-700',
-    ambar: 'bg-orange-600',
-    amarillo: 'bg-amber-600',
-    ok: 'bg-teal-700',
+    vacio: 'bg-slate-600', vencido: 'bg-slate-800', rojo: 'bg-red-700', amarillo: 'bg-amber-600', ok: 'bg-teal-700',
   };
   const bajo = producto.stockMinimo > 0 && total < producto.stockMinimo;
-  const pct = producto.stockMinimo > 0 ? Math.min(100, Math.round((total / (producto.stockMinimo * 2)) * 100)) : 100;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-end sm:items-center justify-center sm:p-4">
       <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl fade-up max-h-[95vh] flex flex-col">
         <div className={`${cabecera[estado]} text-white px-6 pt-5 pb-6 relative`}>
           <button onClick={onClose} className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 text-lg">✕</button>
-          <div className="text-xs font-semibold uppercase tracking-widest opacity-80">🏷️ Etiqueta virtual</div>
-          <h2 className="text-xl font-bold mt-1 leading-tight pr-10">{producto.nombre}</h2>
-          <p className="text-sm opacity-90">{[producto.concentracion, producto.presentacion].filter(Boolean).join(' · ')}</p>
+          <div className="text-xs font-semibold uppercase tracking-widest opacity-80">Etiqueta virtual{producto.codigoATC ? ` · ${producto.codigoATC}` : ''}</div>
+          <h2 className="text-2xl font-bold mt-1 leading-tight pr-10">{producto.nombre}</h2>
+          <p className="text-sm opacity-90">{[producto.concentracion, producto.formaFarmaceutica].filter(Boolean).join(' · ')}</p>
+          {(producto.envasePrimario || producto.presentacion) && (
+            <p className="text-xs opacity-80 mt-0.5">{[producto.envasePrimario, producto.presentacion].filter(Boolean).join(' · ')}</p>
+          )}
+          {distintivo(producto) && <div className="mt-2"><Circulo p={producto} /></div>}
           <div className="mt-5 flex items-end justify-between gap-4">
             <div>
               <div className="text-4xl font-bold leading-none">{total}</div>
-              <div className="text-xs opacity-90 mt-1">{producto.unidad} en total</div>
+              <div className="text-xs opacity-90 mt-1">{producto.unidad} en total{bajo ? ` · bajo el mínimo (${producto.stockMinimo})` : ''}</div>
             </div>
             <div className="text-right">
-              <div className="text-xs opacity-80">Próximo vencimiento</div>
+              <div className="text-xs opacity-80">Próxima caducidad</div>
               <div className="text-lg font-bold">{proximo ? fmtFecha(proximo.vencimiento) : '—'}</div>
               {proximo && <div className="text-xs opacity-90">en {diasParaVencer(proximo.vencimiento)} días</div>}
             </div>
           </div>
-          {producto.stockMinimo > 0 && (
-            <div className="mt-4">
-              <div className="h-2 rounded-full bg-white/25 overflow-hidden"><div className="h-full bg-white rounded-full" style={{ width: `${pct}%` }} /></div>
-              <div className="text-xs mt-1 opacity-90">{bajo ? `⚠️ Bajo el mínimo (${producto.stockMinimo})` : `Mínimo: ${producto.stockMinimo}`}</div>
-            </div>
-          )}
         </div>
 
         <div className="p-5 overflow-y-auto flex-1">
-          <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Lotes (primero el que vence antes)</div>
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Lotes · FEFO (primero el que caduca antes)</div>
           {ls.length === 0 && <p className="text-sm text-slate-400 text-center py-6">Sin stock registrado.</p>}
           <div className="space-y-2">
             {ls.map((l, i) => {
               const s = semaforo(l.vencimiento);
               const sugerido = l.id === proximo?.id;
               return (
-                <div key={l.id} className={`rounded-xl border p-3 flex items-center gap-3 ${sugerido ? 'border-teal-300 bg-teal-50' : 'border-slate-100 bg-slate-50'}`}>
-                  <div className={`w-2 self-stretch rounded-full ${s === 'vencido' ? 'bg-slate-800' : s === 'rojo' ? 'bg-red-500' : s === 'ambar' ? 'bg-orange-400' : s === 'amarillo' ? 'bg-yellow-400' : 'bg-emerald-500'}`} />
+                <div key={l.id} className={`rounded-xl border p-3 flex items-center gap-3 ${sugerido ? 'border-teal-300 bg-teal-50' : 'border-slate-200 bg-slate-50'}`}>
+                  <div className={`w-1.5 self-stretch rounded-full ${s === 'vencido' ? 'bg-slate-800' : s === 'rojo' ? 'bg-red-500' : s === 'amarillo' ? 'bg-yellow-400' : 'bg-teal-500'}`} />
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs text-slate-500">LOTE {i + 1}</span>
                       <span className="font-mono font-bold text-slate-800">{l.lote}</span>
                       {sugerido && <span className="text-[10px] font-bold bg-teal-700 text-white px-1.5 py-0.5 rounded">USAR PRIMERO</span>}
-                      {i === 0 && s === 'vencido' && <span className="text-[10px] font-bold bg-slate-800 text-white px-1.5 py-0.5 rounded">VENCIDO</span>}
                     </div>
-                    <div className="text-xs text-slate-500 truncate">📍 {l.ubicacion} · vence {fmtFecha(l.vencimiento)}</div>
+                    <div className="text-xs text-slate-500 truncate">{l.ubicacion} · caduca {fmtFecha(l.vencimiento)}</div>
                     <span className={`inline-block mt-1 text-[11px] px-2 py-0.5 rounded-full font-semibold ${SEMAFORO_INFO[s].cls}`}>{SEMAFORO_INFO[s].label}</span>
                   </div>
                   <div className="text-right">
-                    <div className="text-xl font-extrabold text-slate-800">{l.cantidad}</div>
-                    <button onClick={() => onSalida(l)} className="text-xs font-semibold text-rose-600 hover:underline">Sacar</button>
+                    <div className="text-xl font-bold text-slate-800">{l.cantidad}</div>
+                    <button onClick={() => onSalida(l)} className="text-xs font-semibold text-red-600 hover:underline">Sacar</button>
                   </div>
                 </div>
               );
@@ -112,77 +115,285 @@ export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada 
   );
 }
 
-// ─── Hoja de etiquetas QR para imprimir y pegar en la percha ──────────────────
+// ─── Piezas de impresión según el Manual MSP 00046-2019 ───────────────────────
+// Todas: Arial, texto negro, fondo blanco salvo los distintivos.
 
-export function EtiquetasQRTab({ productos, onVer }: { productos: Producto[]; onVer: (id: string) => void }) {
+const ARIAL: CSSProperties = { fontFamily: 'Arial, Helvetica, sans-serif', color: '#000' };
+const fit = (texto: string, base: number, maxChars: number) =>
+  texto.length > maxChars ? Math.max(base * 0.55, (base * maxChars) / texto.length) : base;
+
+/** Círculo de 17 mm (7.3.4.2 / 7.3.5 / 7.3.6). */
+export function CirculoNorma({ tipo }: { tipo: 'altoRiesgo' | 'lasa' | 'electrolito' }) {
+  const bg = COLOR_NORMA[tipo];
+  return (
+    <div style={{ ...ARIAL, width: '17mm', height: '17mm', borderRadius: '50%', background: bg, border: '0.3mm solid #000', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', lineHeight: 1.05, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+      {tipo === 'altoRiesgo' && <><b style={{ fontSize: '8pt' }}>ALTO<br />RIESGO</b><span style={{ fontSize: '7pt' }}>⚠</span></>}
+      {tipo === 'lasa' && <b style={{ fontSize: '12pt', letterSpacing: '0.5pt' }}>LASA</b>}
+      {tipo === 'electrolito' && <><span style={{ fontSize: '5pt' }}>ELECTROLITO<br />CONCENTRADO</span><b style={{ fontSize: '8pt' }}>DILUIR</b></>}
+    </div>
+  );
+}
+
+/** 7.3.2 — Estantería/gaveta: 120 × 45 mm. */
+export function EtiquetaEstanteria({ p }: { p: Producto }) {
+  const d = distintivo(p);
+  return (
+    <div style={{ ...ARIAL, width: '120mm', height: '45mm', border: '0.4mm solid #000', background: '#fff', position: 'relative', boxSizing: 'border-box', padding: '1.5mm 3mm', textAlign: 'center', overflow: 'hidden' }}>
+      <div style={{ fontSize: '18pt', textAlign: 'left', lineHeight: 1 }}>{p.codigoATC || ' '}</div>
+      {d && <div style={{ position: 'absolute', top: '1.5mm', right: '2mm', transform: 'scale(0.72)', transformOrigin: 'top right' }}><CirculoNorma tipo={d} /></div>}
+      <div style={{ fontSize: `${fit(p.nombre, 36, 16)}pt`, lineHeight: 1.05, whiteSpace: 'nowrap' }}>{p.nombre}</div>
+      <div style={{ fontSize: `${fit(p.concentracion, 28, 22)}pt`, lineHeight: 1.1, whiteSpace: 'nowrap' }}>{p.concentracion}</div>
+      <div style={{ fontSize: '24pt', lineHeight: 1.1, whiteSpace: 'nowrap' }}>{p.formaFarmaceutica}</div>
+    </div>
+  );
+}
+
+/** QR adjunto (complemento digital, va al lado de la etiqueta oficial). */
+export function QRAdjunto({ p, alto }: { p: Producto; alto: string }) {
+  return (
+    <div style={{ ...ARIAL, height: alto, width: '30mm', border: '0.3mm dashed #64748b', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '1mm', background: '#fff' }}>
+      <QRCodeSVG value={urlEtiqueta(p.id)} size={86} level="M" />
+      <div style={{ fontSize: '6pt', textAlign: 'center', lineHeight: 1.1 }}>Escanee para ver<br />stock y caducidad</div>
+    </div>
+  );
+}
+
+/** 7.2 — Bodega: 150 × 100 mm (por lote). */
+export function EtiquetaBodega({ p, l, loteInterno }: { p: Producto; l: Lote; loteInterno: number }) {
+  const cell: CSSProperties = { border: '0.3mm solid #000', padding: '1mm 2mm', fontSize: '14pt', textAlign: 'center', verticalAlign: 'middle', fontWeight: 700 };
+  const d = distintivo(p);
+  return (
+    <div style={{ ...ARIAL, width: '150mm', height: '100mm', boxSizing: 'border-box', background: '#fff', position: 'relative' }}>
+      <table style={{ width: '100%', height: '100%', borderCollapse: 'collapse', border: '0.5mm solid #000' }}>
+        <tbody>
+          <tr><td colSpan={3} style={{ ...cell, fontSize: `${fit(p.nombre.toUpperCase(), 30, 18)}pt`, position: 'relative' }}>
+            {p.nombre.toUpperCase()}
+            {d && <span style={{ position: 'absolute', right: '1.5mm', top: '50%', transform: 'translateY(-50%) scale(0.8)' }}><CirculoNorma tipo={d} /></span>}
+          </td></tr>
+          <tr>
+            <td colSpan={2} style={cell}>{p.concentracion}</td>
+            <td style={cell}>{p.envasePrimario}</td>
+          </tr>
+          <tr><td colSpan={3} style={cell}>{p.formaFarmaceutica}</td></tr>
+          <tr>
+            <td style={{ ...cell, textAlign: 'left' }}>Lote:<br />{l.lote}</td>
+            <td style={cell}>Fecha caducidad:<br />{fmtFecha(l.vencimiento)}</td>
+            <td style={cell}>{p.presentacion}</td>
+          </tr>
+          <tr><td colSpan={3} style={cell}>LOTE {loteInterno}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** 7.3.10.1 — Alerta de caducidad: 45 × 55 mm (rojo 2 meses / amarillo 4 meses). */
+export function EtiquetaCaduca({ l }: { l: Lote }) {
+  const rojo = diasParaVencer(l.vencimiento) <= 60;
+  return (
+    <div style={{ ...ARIAL, width: '45mm', height: '55mm', background: rojo ? COLOR_NORMA.caducaRojo : COLOR_NORMA.caducaAmarillo, border: '0.3mm solid #000', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2mm', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+      <b style={{ fontSize: '24pt' }}>CADUCA</b>
+      <i style={{ fontSize: '10pt', textAlign: 'center' }}>{fechaCaduca(l.vencimiento)}</i>
+      <span style={{ fontSize: '10pt', letterSpacing: '1pt' }}>- - - - - - - - -</span>
+    </div>
+  );
+}
+
+/** 7.3.4.1 — Rótulo de sección: 125 × 55 mm naranja. */
+export function RotuloAltoRiesgo() {
+  return (
+    <div style={{ ...ARIAL, width: '125mm', height: '55mm', background: COLOR_NORMA.altoRiesgo, border: '0.5mm solid #000', boxSizing: 'border-box', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+      <b style={{ fontSize: '40pt', lineHeight: 1.05 }}>Medicamentos<br />de Alto Riesgo</b>
+    </div>
+  );
+}
+
+// ─── Centro de impresión ──────────────────────────────────────────────────────
+
+type TipoImpresion = 'estanteria' | 'bodega' | 'caduca' | 'distintivos';
+
+const TIPOS: { id: TipoImpresion; titulo: string; desc: string }[] = [
+  { id: 'estanteria', titulo: 'Estantería / gaveta', desc: '7.3.2 · 120 × 45 mm · por producto, con QR adjunto' },
+  { id: 'bodega', titulo: 'Bodega', desc: '7.2 · 150 × 100 mm · por lote, con QR adjunto' },
+  { id: 'caduca', titulo: 'Alertas CADUCA', desc: '7.3.10 · 45 × 55 mm · rojo 2 meses, amarillo 4 meses' },
+  { id: 'distintivos', titulo: 'Distintivos y rótulos', desc: '7.3.4–7.3.6 · círculos 17 mm y rótulo de alto riesgo' },
+];
+
+export function EtiquetasQRTab({ productos, lotes, onVer }: { productos: Producto[]; lotes: Lote[]; onVer: (id: string) => void }) {
   const activos = productos.filter(p => p.activo);
+  const [tipo, setTipo] = useState<TipoImpresion>('estanteria');
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busca, setBusca] = useState('');
-  const [tam, setTam] = useState<'chica' | 'grande'>('grande');
+  const [conQR, setConQR] = useState(true);
+  const [circ, setCirc] = useState({ altoRiesgo: 0, lasa: 0, electrolito: 0, rotulo: 0 });
   const ref = useRef<HTMLDivElement>(null);
-  const imprimir = useReactToPrint({ contentRef: ref, documentTitle: 'Etiquetas QR — Inventario' });
+  const imprimir = useReactToPrint({ contentRef: ref, documentTitle: 'Etiquetas — Etiquetado seguro', pageStyle: '@page { size: A4; margin: 8mm; } body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }' });
 
-  const lista = useMemo(() => {
-    const q = busca.trim().toLowerCase();
-    return activos.filter(p => !q || `${p.nombre} ${p.concentracion} ${p.presentacion}`.toLowerCase().includes(q));
-  }, [activos, busca]);
-  const elegidos = activos.filter(p => sel.has(p.id));
+  const prodById = useMemo(() => new Map(productos.map(p => [p.id, p])), [productos]);
+  const conStock = useMemo(() => lotes.filter(l => l.cantidad > 0 && prodById.has(l.productoId)), [lotes, prodById]);
+  // Número de lote interno = orden FEFO dentro del producto
+  const loteInterno = useMemo(() => {
+    const m = new Map<string, number>();
+    const porProd = new Map<string, Lote[]>();
+    conStock.forEach(l => porProd.set(l.productoId, [...(porProd.get(l.productoId) ?? []), l]));
+    porProd.forEach(ls => {
+      const lotesUnicos = [...new Set(ls.sort((a, b) => a.vencimiento.localeCompare(b.vencimiento)).map(l => l.lote))];
+      ls.forEach(l => m.set(l.id, lotesUnicos.indexOf(l.lote) + 1));
+    });
+    return m;
+  }, [conStock]);
+
+  const q = busca.trim().toLowerCase();
+  const match = (p?: Producto) => !!p && (!q || `${p.nombre} ${p.concentracion} ${p.codigoATC ?? ''}`.toLowerCase().includes(q));
+
+  const items: { id: string; titulo: string; sub: string; p?: Producto; l?: Lote }[] =
+    tipo === 'estanteria'
+      ? activos.filter(match).map(p => ({ id: p.id, titulo: p.nombre, sub: [p.codigoATC, p.concentracion, p.formaFarmaceutica].filter(Boolean).join(' · '), p }))
+      : tipo === 'bodega'
+        ? conStock.filter(l => match(prodById.get(l.productoId))).sort((a, b) => a.vencimiento.localeCompare(b.vencimiento))
+            .map(l => ({ id: l.id, titulo: prodById.get(l.productoId)!.nombre, sub: `Lote ${l.lote} · caduca ${fmtFecha(l.vencimiento)} · ${l.ubicacion}`, p: prodById.get(l.productoId), l }))
+        : tipo === 'caduca'
+          ? conStock.filter(l => { const d = diasParaVencer(l.vencimiento); return d >= 0 && d <= 120; }).filter(l => match(prodById.get(l.productoId)))
+              .sort((a, b) => a.vencimiento.localeCompare(b.vencimiento))
+              .map(l => ({ id: l.id, titulo: prodById.get(l.productoId)!.nombre, sub: `Lote ${l.lote} · ${l.ubicacion} · ${fechaCaduca(l.vencimiento)}`, p: prodById.get(l.productoId), l }))
+          : [];
+
+  const elegidos = items.filter(i => sel.has(i.id));
+  const cambiarTipo = (t: TipoImpresion) => { setTipo(t); setSel(new Set()); };
   const toggle = (id: string) => setSel(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const totalDistintivos = circ.altoRiesgo + circ.lasa + circ.electrolito + circ.rotulo;
+  const puedeImprimir = tipo === 'distintivos' ? totalDistintivos > 0 : elegidos.length > 0;
+  const faltanDatos = (p?: Producto) => !!p && (!p.codigoATC || !p.formaFarmaceutica || !p.concentracion);
+
+  const flex: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: '4mm', alignItems: 'flex-start' };
 
   return (
     <div className="space-y-5">
       <div className="bg-white border border-slate-200 rounded-xl p-5">
-        <h2 className="text-lg font-bold text-slate-800">Etiquetas QR para perchas</h2>
-        <p className="text-sm text-slate-500 mt-1 max-w-2xl">
-          Imprima una etiqueta por producto y colóquela en la percha. Al escanearla con la cámara del celular se muestra la
-          etiqueta virtual: stock, lotes, vencimientos y el lote a usar primero, siempre actualizada.
+        <h2 className="text-lg font-bold text-slate-800">Etiquetado seguro de medicamentos</h2>
+        <p className="text-sm text-slate-500 mt-1 max-w-3xl">
+          Formatos del <b>Manual MSP – Acuerdo Ministerial 00046-2019</b> (Arial, texto negro, colores oficiales). El QR va como
+          complemento <b>al lado</b> de la etiqueta oficial y abre la etiqueta virtual con stock, lotes y caducidad en tiempo real.
         </p>
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-2">
-        <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="🔍 Buscar producto…"
-          className="flex-1 border border-slate-200 rounded-lg px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-400" />
-        <select value={tam} onChange={e => setTam(e.target.value as 'chica' | 'grande')} className="border border-slate-200 rounded-lg px-3 py-2.5 text-sm bg-white">
-          <option value="grande">Tamaño grande (6 por hoja)</option>
-          <option value="chica">Tamaño chico (12 por hoja)</option>
-        </select>
-        <button onClick={() => setSel(new Set(lista.map(p => p.id)))} className="px-4 py-2.5 rounded-lg border border-slate-200 bg-white text-sm font-semibold">Seleccionar todos</button>
-        <button onClick={() => imprimir()} disabled={elegidos.length === 0}
-          className="px-5 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-40">
-          Imprimir {elegidos.length || ''}
-        </button>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        {TIPOS.map(t => (
+          <button key={t.id} onClick={() => cambiarTipo(t.id)}
+            className={`text-left rounded-xl border p-3 transition-colors ${tipo === t.id ? 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+            <div className="text-sm font-semibold text-slate-800">{t.titulo}</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">{t.desc}</div>
+          </button>
+        ))}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {lista.map(p => (
-          <div key={p.id} className={`rounded-xl bg-white border p-4 flex items-center gap-3 transition-all cursor-pointer ${sel.has(p.id) ? 'border-teal-600 ring-1 ring-teal-600' : 'border-slate-200 hover:border-slate-300'}`}
-            onClick={() => toggle(p.id)}>
-            <QRCodeSVG value={urlEtiqueta(p.id)} size={64} level="M" />
-            <div className="flex-1 min-w-0">
-              <div className="font-bold text-slate-800 truncate">{p.nombre}</div>
-              <div className="text-xs text-slate-500 truncate">{[p.concentracion, p.presentacion].filter(Boolean).join(' · ')}</div>
-              <button onClick={e => { e.stopPropagation(); onVer(p.id); }} className="text-xs font-semibold text-teal-700 mt-1 hover:underline">Ver etiqueta virtual →</button>
-            </div>
-            <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center text-xs ${sel.has(p.id) ? 'bg-teal-700 border-teal-700 text-white' : 'border-slate-300'}`}>{sel.has(p.id) && '✓'}</div>
+      {tipo !== 'distintivos' ? (
+        <>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar producto, concentración o ATC…"
+              className="flex-1 border border-slate-200 rounded-lg px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-400" />
+            {tipo !== 'caduca' && (
+              <label className="flex items-center gap-2 text-sm bg-white border border-slate-200 rounded-lg px-3">
+                <input type="checkbox" checked={conQR} onChange={e => setConQR(e.target.checked)} className="accent-teal-700" /> Incluir QR
+              </label>
+            )}
+            <button onClick={() => setSel(new Set(items.map(i => i.id)))} className="px-4 py-2.5 rounded-lg border border-slate-200 bg-white text-sm font-semibold">Seleccionar todos</button>
+            <button onClick={() => imprimir()} disabled={!puedeImprimir}
+              className="px-5 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-40">
+              Imprimir {elegidos.length || ''}
+            </button>
           </div>
-        ))}
-        {lista.length === 0 && <p className="text-sm text-slate-400 col-span-full text-center py-8">No hay productos activos.</p>}
-      </div>
+
+          {tipo === 'caduca' && <p className="text-xs text-slate-500">Se listan los lotes que caducan en los próximos 4 meses. Colóquela adjunta al lado derecho de la etiqueta de identificación del medicamento.</p>}
+
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {items.map(it => (
+              <div key={it.id} onClick={() => toggle(it.id)}
+                className={`rounded-xl bg-white border p-3 flex items-center gap-3 cursor-pointer transition-colors ${sel.has(it.id) ? 'border-teal-600 ring-1 ring-teal-600' : 'border-slate-200 hover:border-slate-300'}`}>
+                <div className={`w-5 h-5 rounded border flex items-center justify-center text-xs shrink-0 ${sel.has(it.id) ? 'bg-teal-700 border-teal-700 text-white' : 'border-slate-300'}`}>{sel.has(it.id) && '✓'}</div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-semibold text-slate-800 truncate">{it.titulo}</div>
+                  <div className="text-xs text-slate-500 truncate">{it.sub}</div>
+                  {tipo !== 'caduca' && faltanDatos(it.p) && <div className="text-[11px] text-amber-700">Faltan datos de la norma (ATC / forma / concentración)</div>}
+                  {it.l && tipo === 'caduca' && (
+                    <span className="inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ background: diasParaVencer(it.l.vencimiento) <= 60 ? COLOR_NORMA.caducaRojo : COLOR_NORMA.caducaAmarillo }}>
+                      {diasParaVencer(it.l.vencimiento) <= 60 ? 'ROJA · 2 meses' : 'AMARILLA · 4 meses'}
+                    </span>
+                  )}
+                </div>
+                {it.p && <button onClick={e => { e.stopPropagation(); onVer(it.p!.id); }} className="text-xs font-semibold text-teal-700 hover:underline shrink-0">Ver</button>}
+              </div>
+            ))}
+            {items.length === 0 && <p className="text-sm text-slate-400 col-span-full text-center py-8">{tipo === 'caduca' ? 'Ningún lote caduca en los próximos 4 meses.' : 'Sin resultados.'}</p>}
+          </div>
+        </>
+      ) : (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <p className="text-sm text-slate-500">Hojas de distintivos para colocar en el envase primario o secundario sin cubrir nombre, concentración, lote, caducidad ni vía. También aplican a <b>coches de paro</b> y botiquines.</p>
+          {([
+            ['altoRiesgo', 'Círculos ALTO RIESGO (naranja)', 'altoRiesgo'],
+            ['lasa', 'Círculos LASA (azul)', 'lasa'],
+            ['electrolito', 'Círculos ELECTROLITO CONCENTRADO · DILUIR (verde)', 'electrolito'],
+          ] as const).map(([k, t, tp]) => (
+            <div key={k} className="flex items-center gap-4">
+              <CirculoNorma tipo={tp} />
+              <div className="flex-1 text-sm font-medium text-slate-700">{t}</div>
+              <input type="number" min={0} step={10} value={circ[k]} onChange={e => setCirc({ ...circ, [k]: Math.max(0, Number(e.target.value)) })}
+                className="w-24 border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            </div>
+          ))}
+          <div className="flex items-center gap-4">
+            <div className="w-[68px] h-[30px] rounded" style={{ background: COLOR_NORMA.altoRiesgo, border: '1px solid #000' }} />
+            <div className="flex-1 text-sm font-medium text-slate-700">Rótulo de sección “Medicamentos de Alto Riesgo” (125 × 55 mm)</div>
+            <input type="number" min={0} value={circ.rotulo} onChange={e => setCirc({ ...circ, rotulo: Math.max(0, Number(e.target.value)) })}
+              className="w-24 border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+          </div>
+          <div className="flex justify-end">
+            <button onClick={() => imprimir()} disabled={!puedeImprimir} className="px-5 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-40">Imprimir</button>
+          </div>
+        </div>
+      )}
 
       {/* Contenido de impresión (oculto en pantalla) */}
       <div style={{ display: 'none' }}>
-        <div ref={ref} style={{ padding: '8mm', fontFamily: 'Arial, sans-serif' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: tam === 'grande' ? '1fr 1fr' : '1fr 1fr 1fr', gap: '6mm' }}>
-            {elegidos.map(p => (
-              <div key={p.id} style={{ border: '1.5px dashed #94a3b8', borderRadius: '4mm', padding: tam === 'grande' ? '6mm' : '3mm', textAlign: 'center', breakInside: 'avoid' }}>
-                <div style={{ fontSize: tam === 'grande' ? '9pt' : '7pt', color: '#0f766e', fontWeight: 700, letterSpacing: '1px' }}>VIVENS · INVENTARIO</div>
-                <div style={{ fontSize: tam === 'grande' ? '15pt' : '10pt', fontWeight: 800, margin: '2mm 0 1mm' }}>{nombre(p)}</div>
-                <div style={{ fontSize: tam === 'grande' ? '9pt' : '7pt', color: '#475569', marginBottom: '3mm' }}>{p.presentacion}</div>
-                <QRCodeSVG value={urlEtiqueta(p.id)} size={tam === 'grande' ? 150 : 90} level="M" />
-                <div style={{ fontSize: tam === 'grande' ? '8pt' : '6pt', color: '#64748b', marginTop: '2mm' }}>📱 Escanea para ver stock, lotes y vencimientos</div>
-              </div>
-            ))}
-          </div>
+        <div ref={ref}>
+          {tipo === 'estanteria' && (
+            <div style={flex}>
+              {elegidos.map(it => (
+                <div key={it.id} style={{ display: 'flex', breakInside: 'avoid' }}>
+                  <EtiquetaEstanteria p={it.p!} />
+                  {conQR && <QRAdjunto p={it.p!} alto="45mm" />}
+                </div>
+              ))}
+            </div>
+          )}
+          {tipo === 'bodega' && (
+            <div style={flex}>
+              {elegidos.map(it => (
+                <div key={it.id} style={{ display: 'flex', breakInside: 'avoid' }}>
+                  <EtiquetaBodega p={it.p!} l={it.l!} loteInterno={loteInterno.get(it.l!.id) ?? 1} />
+                  {conQR && <QRAdjunto p={it.p!} alto="100mm" />}
+                </div>
+              ))}
+            </div>
+          )}
+          {tipo === 'caduca' && (
+            <div style={flex}>
+              {elegidos.map(it => <div key={it.id} style={{ breakInside: 'avoid' }}><EtiquetaCaduca l={it.l!} /></div>)}
+            </div>
+          )}
+          {tipo === 'distintivos' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6mm' }}>
+              {(['altoRiesgo', 'lasa', 'electrolito'] as const).filter(k => circ[k] > 0).map(k => (
+                <div key={k} style={{ ...flex, gap: '3mm' }}>
+                  {Array.from({ length: circ[k] }, (_, i) => <CirculoNorma key={i} tipo={k} />)}
+                </div>
+              ))}
+              {circ.rotulo > 0 && (
+                <div style={flex}>{Array.from({ length: circ.rotulo }, (_, i) => <div key={i} style={{ breakInside: 'avoid' }}><RotuloAltoRiesgo /></div>)}</div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

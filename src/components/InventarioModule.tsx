@@ -6,7 +6,7 @@ import {
   invLoadProductos, invLoadLotes, invLoadMovimientos, invLoadCoches,
   invSaveProducto, invDeleteProducto, invSaveCoche, invDeleteCoche,
   invEntrada, invSalida, invTransferencia, invAjuste,
-  diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha,
+  diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha, FORMAS_FARMACEUTICAS, distintivo, COLOR_NORMA,
 } from '../utils/inventario';
 
 type Tab = 'alertas' | 'stock' | 'coches' | 'etiquetas' | 'movimientos' | 'productos';
@@ -17,7 +17,20 @@ const btnPrimary = 'bg-teal-700 hover:bg-teal-800 text-white font-semibold px-4 
 const btnGhost = 'px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 transition-colors';
 
 const nombreProducto = (p?: Producto) =>
-  p ? [p.nombre, p.concentracion, p.presentacion].filter(Boolean).join(' · ') : '(producto eliminado)';
+  p ? [p.nombre, p.concentracion, p.formaFarmaceutica || p.presentacion].filter(Boolean).join(' · ') : '(producto eliminado)';
+
+/** Círculo distintivo del manual MSP (alto riesgo / LASA / electrolito). */
+export function Distintivo({ p, size = 'sm' }: { p?: Producto; size?: 'sm' | 'md' }) {
+  const d = p ? distintivo(p) : null;
+  if (!d) return null;
+  const txt = d === 'electrolito' ? 'ELECTROLITO' : d === 'altoRiesgo' ? 'ALTO RIESGO' : 'LASA';
+  const col = d === 'electrolito' ? COLOR_NORMA.electrolito : d === 'altoRiesgo' ? COLOR_NORMA.altoRiesgo : COLOR_NORMA.lasa;
+  return (
+    <span className={`inline-flex items-center rounded-full font-bold text-white whitespace-nowrap ${size === 'md' ? 'text-xs px-2.5 py-1' : 'text-[10px] px-2 py-0.5'}`} style={{ background: col }}>
+      {d === 'altoRiesgo' ? '⚠ ' : ''}{txt}
+    </span>
+  );
+}
 
 function Badge({ venc }: { venc: string }) {
   const s = semaforo(venc);
@@ -244,42 +257,93 @@ function ProductoModal({ inicial, onClose, onSaved }: { inicial: Producto | null
   const [p, setP] = useState<Producto>(inicial ?? {
     id: `${Date.now()}`, nombre: '', presentacion: '', concentracion: '', unidad: 'unidades',
     stockMinimo: 0, activo: true, creadoEn: new Date().toISOString(),
+    codigoATC: '', formaFarmaceutica: '', envasePrimario: '', altoRiesgo: false, lasa: false, electrolito: false,
   });
   const [error, setError] = useState('');
   const set = <K extends keyof Producto>(k: K, v: Producto[K]) => setP(prev => ({ ...prev, [k]: v }));
+  // El manual prohíbe símbolos y abreviaturas en las etiquetas
+  const abrev = /\b(mg|mcg|ug|µg|ml|mL|g|UI|U|amp|tab|cap|comp|fco|sol|susp|iny)\b\.?|%|\//i;
+  const avisoAbrev = [p.concentracion, p.envasePrimario, p.presentacion].some(v => v && abrev.test(v.replace(/\bmiligramos?\/mililitros?\b/gi, '')));
 
   const guardar = async () => {
-    if (!p.nombre.trim()) return setError('El nombre es obligatorio.');
-    const limpio = { ...p, nombre: p.nombre.trim(), presentacion: p.presentacion.trim(), concentracion: p.concentracion.trim(), unidad: p.unidad.trim() || 'unidades', stockMinimo: Math.max(0, Math.floor(Number(p.stockMinimo) || 0)) };
+    if (!p.nombre.trim()) return setError('El nombre genérico es obligatorio.');
+    const t = (v?: string) => (v ?? '').trim();
+    const limpio: Producto = {
+      ...p, nombre: t(p.nombre), presentacion: t(p.presentacion), concentracion: t(p.concentracion),
+      unidad: t(p.unidad) || 'unidades', stockMinimo: Math.max(0, Math.floor(Number(p.stockMinimo) || 0)),
+      codigoATC: t(p.codigoATC).toUpperCase(), formaFarmaceutica: t(p.formaFarmaceutica), envasePrimario: t(p.envasePrimario),
+      altoRiesgo: !!p.altoRiesgo, lasa: !!p.lasa, electrolito: !!p.electrolito,
+    };
     try { await invSaveProducto(limpio); onSaved(limpio); }
     catch { setError('No se pudo guardar.'); }
   };
 
+  const chk = (k: 'altoRiesgo' | 'lasa' | 'electrolito', txt: string, desc: string, color: string) => (
+    <label className={`flex items-start gap-2 border rounded-lg px-3 py-2 cursor-pointer ${p[k] ? 'border-slate-400 bg-slate-50' : 'border-slate-200'}`}>
+      <input type="checkbox" checked={!!p[k]} onChange={e => set(k, e.target.checked)} className="mt-0.5 accent-teal-700" />
+      <span className="w-3.5 h-3.5 rounded-full mt-0.5 shrink-0" style={{ background: color }} />
+      <span><span className="text-sm font-semibold text-slate-800">{txt}</span><br /><span className="text-xs text-slate-500">{desc}</span></span>
+    </label>
+  );
+
   return (
     <Modal titulo={inicial ? 'Editar producto' : 'Nuevo producto'} onClose={onClose}
       footer={<><button onClick={onClose} className={btnGhost}>Cancelar</button><button onClick={guardar} className={btnPrimary}>Guardar</button></>}>
-      <div>
-        <label className={label}>Nombre genérico</label>
-        <input value={p.nombre} onChange={e => set('nombre', e.target.value)} className={input} placeholder="Ej: Epinefrina" />
+      <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+        Según el <b>Manual de Etiquetado Seguro (Acuerdo MSP 00046-2019)</b>: escriba sin abreviaturas ni símbolos
+        (“500 miligramos”, no “500 mg”). Para medicamentos LASA use mayúsculas resaltadas, por ejemplo <b>DOBUTamina</b>.
+      </p>
+      <div className="grid grid-cols-3 gap-3">
+        <div>
+          <label className={label}>Código ATC</label>
+          <input value={p.codigoATC ?? ''} onChange={e => set('codigoATC', e.target.value)} className={input} placeholder="C01CA07" />
+        </div>
+        <div className="col-span-2">
+          <label className={label}>Nombre genérico (DCI)</label>
+          <input value={p.nombre} onChange={e => set('nombre', e.target.value)} className={input} placeholder="Ej: DOBUTamina" />
+        </div>
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className={label}>Concentración</label>
-          <input value={p.concentracion} onChange={e => set('concentracion', e.target.value)} className={input} placeholder="Ej: 1 mg/mL" />
+          <input value={p.concentracion} onChange={e => set('concentracion', e.target.value)} className={input} placeholder="250 miligramos/5 mililitros" />
         </div>
         <div>
-          <label className={label}>Presentación</label>
-          <input value={p.presentacion} onChange={e => set('presentacion', e.target.value)} className={input} placeholder="Ej: Ampolla" />
+          <label className={label}>Forma farmacéutica</label>
+          <input list="formas-farm" value={p.formaFarmaceutica ?? ''} onChange={e => set('formaFarmaceutica', e.target.value)} className={input} placeholder="Líquido parenteral" />
+          <datalist id="formas-farm">{FORMAS_FARMACEUTICAS.map(f => <option key={f} value={f} />)}</datalist>
+        </div>
+        <div>
+          <label className={label}>Envase primario</label>
+          <input value={p.envasePrimario ?? ''} onChange={e => set('envasePrimario', e.target.value)} className={input} placeholder="Ampolla x 5 mililitros" />
+        </div>
+        <div>
+          <label className={label}>Presentación comercial</label>
+          <input value={p.presentacion} onChange={e => set('presentacion', e.target.value)} className={input} placeholder="Caja x 10 unidades" />
         </div>
         <div>
           <label className={label}>Unidad de conteo</label>
-          <input value={p.unidad} onChange={e => set('unidad', e.target.value)} className={input} placeholder="Ej: ampollas" />
+          <input value={p.unidad} onChange={e => set('unidad', e.target.value)} className={input} placeholder="ampollas" />
         </div>
         <div>
           <label className={label}>Stock mínimo total</label>
           <input type="number" min={0} value={p.stockMinimo} onChange={e => set('stockMinimo', Number(e.target.value))} className={input} />
         </div>
       </div>
+      {avisoAbrev && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">⚠ Parece haber abreviaturas o símbolos (mg, mL, %, /…). El manual pide escribirlos completos.</p>}
+
+      <div>
+        <label className={label}>Clasificación de seguridad</label>
+        <div className="space-y-2">
+          {chk('altoRiesgo', 'Alto riesgo', 'Anexo 2. Círculo naranja; almacenar separado.', COLOR_NORMA.altoRiesgo)}
+          {chk('electrolito', 'Electrolito concentrado', 'Círculo verde “DILUIR”; almacenar separado.', COLOR_NORMA.electrolito)}
+          {chk('lasa', 'LASA (aspecto/nombre parecido)', 'Anexo 1. Círculo azul.', COLOR_NORMA.lasa)}
+        </div>
+        {[p.altoRiesgo, p.lasa, p.electrolito].filter(Boolean).length > 1 && (
+          <p className="text-xs text-slate-500 mt-2">Precedencia del manual: electrolito concentrado › alto riesgo › LASA. Se imprimirá: <Distintivo p={p} /></p>
+        )}
+      </div>
+
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={p.activo} onChange={e => set('activo', e.target.checked)} className="accent-teal-700" />
         Activo (aparece al registrar movimientos)
@@ -411,12 +475,11 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
   }, [conStock]);
 
   const porVencer = useMemo(() => conStock
-    .filter(l => diasParaVencer(l.vencimiento) <= 90)
+    .filter(l => diasParaVencer(l.vencimiento) <= 120)
     .sort((a, b) => a.vencimiento.localeCompare(b.vencimiento)), [conStock]);
   const conteo = {
     vencido: porVencer.filter(l => semaforo(l.vencimiento) === 'vencido').length,
     rojo: porVencer.filter(l => semaforo(l.vencimiento) === 'rojo').length,
-    ambar: porVencer.filter(l => semaforo(l.vencimiento) === 'ambar').length,
     amarillo: porVencer.filter(l => semaforo(l.vencimiento) === 'amarillo').length,
   };
   const bajoMinimo = productos.filter(p => p.activo && p.stockMinimo > 0 && (totalPorProducto.get(p.id) ?? 0) < p.stockMinimo);
@@ -473,7 +536,7 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
     { id: 'alertas', label: 'Alertas', badge: conteo.vencido + conteo.rojo + bajoMinimo.length },
     { id: 'stock', label: 'Stock' },
     { id: 'coches', label: 'Coches de paro', badge: cochesConProblema },
-    { id: 'etiquetas', label: 'Etiquetas QR' },
+    { id: 'etiquetas', label: 'Etiquetas' },
     { id: 'movimientos', label: 'Kardex' },
     { id: 'productos', label: 'Productos' },
   ];
@@ -545,17 +608,16 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
         {/* ─── Alertas ─── */}
         {tab === 'alertas' && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {tarjeta(conteo.vencido, 'Lotes vencidos', 'bg-slate-800')}
-              {tarjeta(conteo.rojo, 'Vencen ≤ 30 días', 'bg-red-500')}
-              {tarjeta(conteo.ambar, 'Vencen 31–60 días', 'bg-orange-400')}
-              {tarjeta(conteo.amarillo, 'Vencen 61–90 días', 'bg-yellow-400')}
+              {tarjeta(conteo.rojo, 'Caducan ≤ 2 meses', 'bg-red-500')}
+              {tarjeta(conteo.amarillo, 'Caducan ≤ 4 meses', 'bg-yellow-400')}
               {tarjeta(bajoMinimo.length, 'Bajo stock mínimo', 'bg-blue-500')}
             </div>
 
             <section className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto">
-              <h2 className="px-4 pt-4 pb-2 font-bold text-teal-900">Próximos a vencer (90 días)</h2>
-              {porVencer.length === 0 ? <p className="px-4 pb-4 text-sm text-gray-400">✅ Nada vence en los próximos 90 días.</p> : (
+              <h2 className="px-4 pt-4 pb-2 font-bold text-teal-900">Próximos a caducar (4 meses) — colocar etiqueta CADUCA</h2>
+              {porVencer.length === 0 ? <p className="px-4 pb-4 text-sm text-gray-400">✅ Nada caduca en los próximos 4 meses.</p> : (
                 <table className="w-full text-sm min-w-[640px]">
                   <thead className="bg-teal-50 text-teal-900 text-xs uppercase"><tr>
                     <th className="px-4 py-2 text-left">Producto</th><th className="px-4 py-2 text-left">Lote</th>
@@ -618,6 +680,7 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
                   <div className="px-4 py-3 flex items-center gap-2 border-b border-gray-100">
                     <div className="flex-1 min-w-0">
                       <button onClick={() => setEtiqueta(p.id)} className="font-bold text-slate-800 hover:text-teal-700 text-left">{nombreProducto(p)} <span className="text-xs text-teal-600">🏷️</span></button>
+                      <div className="mt-0.5"><Distintivo p={p} /></div>
                       {!p.activo && <span className="text-xs text-gray-400">Inactivo</span>}
                     </div>
                     <div className={`text-right ${bajo ? 'text-purple-700' : 'text-teal-800'}`}>
@@ -716,7 +779,7 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
           </div>
         )}
 
-        {tab === 'etiquetas' && <EtiquetasQRTab productos={productos} onVer={setEtiqueta} />}
+        {tab === 'etiquetas' && <EtiquetasQRTab productos={productos} lotes={lotes} onVer={setEtiqueta} />}
 
         {/* ─── Kardex ─── */}
         {tab === 'movimientos' && (
@@ -773,7 +836,10 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
                 <tbody className="divide-y divide-gray-100">
                   {productos.map(p => (
                     <tr key={p.id} className={p.activo ? '' : 'text-gray-400'}>
-                      <td className="px-4 py-2">{nombreProducto(p)}{!p.activo && ' (inactivo)'}</td>
+                      <td className="px-4 py-2">
+                        {p.codigoATC && <span className="text-xs text-slate-400 mr-1.5 font-mono">{p.codigoATC}</span>}
+                        {nombreProducto(p)}{!p.activo && ' (inactivo)'} <Distintivo p={p} />
+                      </td>
                       <td className="px-4 py-2">{p.unidad}</td>
                       <td className="px-4 py-2 text-right font-semibold">{totalPorProducto.get(p.id) ?? 0}</td>
                       <td className="px-4 py-2 text-right">{p.stockMinimo || '—'}</td>
