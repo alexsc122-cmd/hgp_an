@@ -13,6 +13,20 @@ export interface Usuario {
   cargo: string;
   termosAsignados: string[];
   creadoEn: string;
+  /** Módulos a los que tiene acceso. Si no existe (usuarios antiguos) = solo temperaturas. El admin accede a todo. */
+  modulos?: ModuloId[];
+}
+
+export type ModuloId = 'temperaturas' | 'inventario';
+
+export const MODULOS: { id: ModuloId; nombre: string; icono: string; descripcion: string }[] = [
+  { id: 'temperaturas', nombre: 'Control de Temperaturas', icono: '🌡️', descripcion: 'Registro diario de temperatura y humedad' },
+  { id: 'inventario', nombre: 'Inventario', icono: '📦', descripcion: 'Lotes, vencimientos, entradas/salidas y coches de paro' },
+];
+
+export function modulosDeUsuario(u: Usuario): ModuloId[] {
+  if (u.rol === 'admin') return MODULOS.map(m => m.id);
+  return u.modulos ?? ['temperaturas'];
 }
 
 export interface DailyEntry {

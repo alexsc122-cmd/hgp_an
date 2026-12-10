@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Usuario, UserRole, Termohigrometro } from '../types';
+import { Usuario, UserRole, Termohigrometro, ModuloId, MODULOS } from '../types';
 
 interface Props {
   initial: Usuario | null;
@@ -18,6 +18,10 @@ export default function UserModal({ initial, termos, onSave, onCancel }: Props) 
   const [termosAsignados, setTermosAsignados] = useState<string[]>(
     (initial?.termosAsignados ?? []).filter(id => validIds.has(id))
   );
+  const [modulos, setModulos] = useState<ModuloId[]>(initial?.modulos ?? ['temperaturas']);
+  const usaTemperaturas = modulos.includes('temperaturas');
+  const toggleModulo = (id: ModuloId) =>
+    setModulos(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
   const [error, setError] = useState('');
 
   // Group termos by ubicacion
@@ -52,7 +56,11 @@ export default function UserModal({ initial, termos, onSave, onCancel }: Props) 
       setError('El correo electrónico no es válido.');
       return;
     }
-    if ((rol === 'operador' || rol === 'validador') && termosAsignados.length === 0) {
+    if (rol !== 'admin' && modulos.length === 0) {
+      setError('Debes darle acceso al menos a un módulo.');
+      return;
+    }
+    if ((rol === 'operador' || rol === 'validador') && usaTemperaturas && termosAsignados.length === 0) {
       setError('Debes asignar al menos un equipo al operador/validador.');
       return;
     }
@@ -63,7 +71,8 @@ export default function UserModal({ initial, termos, onSave, onCancel }: Props) 
       email: email.trim().toLowerCase(),
       rol,
       cargo: cargo.trim(),
-      termosAsignados: rol === 'admin' ? [] : termosAsignados,
+      termosAsignados: rol === 'admin' || !usaTemperaturas ? [] : termosAsignados,
+      modulos: rol === 'admin' ? MODULOS.map(m => m.id) : modulos,
       creadoEn: initial?.creadoEn ?? new Date().toISOString(),
     };
     onSave(saved);
@@ -155,8 +164,25 @@ export default function UserModal({ initial, termos, onSave, onCancel }: Props) 
             </div>
           </div>
 
+          {/* Acceso a módulos */}
+          {rol !== 'admin' ? (
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-2">Módulos a los que puede entrar</label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                {MODULOS.map(m => (
+                  <label key={m.id} className={`flex items-center gap-2 cursor-pointer flex-1 border rounded-lg px-3 py-2 transition-colors ${modulos.includes(m.id) ? 'border-teal-400 bg-teal-50' : 'border-gray-200 hover:bg-gray-50'}`}>
+                    <input type="checkbox" checked={modulos.includes(m.id)} onChange={() => toggleModulo(m.id)} className="accent-teal-700" />
+                    <span className="text-sm font-semibold">{m.icono} {m.nombre}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">👑 El administrador tiene acceso a todos los módulos.</p>
+          )}
+
           {/* Asignación de termohigrómetros — para operadores y validadores */}
-          {(rol === 'operador' || rol === 'validador') && (
+          {(rol === 'operador' || rol === 'validador') && usaTemperaturas && (
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-2">
                 Equipos asignados

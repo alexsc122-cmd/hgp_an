@@ -2,19 +2,19 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
 import { useReactToPrint } from 'react-to-print';
-import { Termohigrometro, Anexo10Data, Anexo11Data, MESES, Usuario, MesValidacion } from './types';
+import { Termohigrometro, Anexo10Data, Anexo11Data, MESES, Usuario, MesValidacion, modulosDeUsuario } from './types';
 import {
   emptyEntries10, emptyEntries11,
   getSession, setSession,
 } from './utils/storage';
 import {
   fsLoadTermos, fsSaveTermo, fsDeleteTermo,
-  fsLoadUsuarios, fsSaveUsuario, fsDeleteUsuario,
+  fsLoadUsuarios,
   fsLoadRegistro, fsSaveRegistro, fsBackupRegistro, fsLoadBackup,
   fsLoadLockedDays, fsSaveLockedDays,
   fsGetMonthsWithData,
   fsLoadUbicaciones, fsSaveUbicacion, fsDeleteUbicacion, fsRenameUbicacion,
-  fsAuthCreateUser, fsAuthLogout, fsSendPasswordReset,
+  fsAuthLogout,
   fsGetUsuarioByLogin,
   fsLoadConfig, fsSaveConfig, AppConfig,
   fsExportAllData, fsDeleteAllData, fsImportData, ExportRow,
@@ -28,7 +28,9 @@ import Sidebar from './components/Sidebar';
 import TermoCard from './components/TermoCard';
 import TermoModal from './components/TermoModal';
 import LoginScreen from './components/LoginScreen';
-import UserModal from './components/UserModal';
+import ModuleHub, { Pantalla } from './components/ModuleHub';
+import UsuariosModule from './components/UsuariosModule';
+import InventarioModule from './components/InventarioModule';
 import ReportesTab from './components/ReportesTab';
 import PrintHeader from './components/PrintHeader';
 import VerificationPage from './components/VerificationPage';
@@ -571,17 +573,15 @@ interface DashboardProps {
   onEdit: (t: Termohigrometro) => void;
   onDelete: (id: string) => void;
   onLogout: () => void;
+  onHome?: () => void;
   onReport?: () => void;
   onUbicacionRename?: (oldNombre: string, newNombre: string) => void;
   exceptionalDays: ExceptionalDay[];
   onExceptionalDaysChange: (days: ExceptionalDay[]) => void;
 }
 
-function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onView, onAdd, onEdit, onDelete, onLogout, onReport, onUbicacionRename, exceptionalDays, onExceptionalDaysChange }: DashboardProps) {
-  const [tab, setTab] = useState<'equipos' | 'reportes' | 'usuarios' | 'ubicaciones' | 'configuracion'>('equipos');
-  const [usuarios, setUsuarios] = useState<Usuario[]>([]);
-  const [userModalOpen, setUserModalOpen] = useState(false);
-  const [editUser, setEditUser] = useState<Usuario | null>(null);
+function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onView, onAdd, onEdit, onDelete, onLogout, onHome, onReport, onUbicacionRename, exceptionalDays, onExceptionalDaysChange }: DashboardProps) {
+  const [tab, setTab] = useState<'equipos' | 'reportes' | 'ubicaciones' | 'configuracion'>('equipos');
   const [calibrationTermo, setCalibrationTermo] = useState<Termohigrometro | null>(null);
   const [limpiezaTermo, setLimpiezaTermo] = useState<Termohigrometro | null>(null);
   const isAdmin = currentUser.rol === 'admin';
@@ -646,54 +646,15 @@ function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onV
     });
   }, [termos]);
 
-  useEffect(() => {
-    fsLoadUsuarios().then(setUsuarios).catch(() => {
-      alert('Error al cargar usuarios.');
-    });
-  }, []);
-
-  const handleSaveUser = async (u: Usuario) => {
-    try {
-      await fsSaveUsuario(u);
-      await fsAuthCreateUser(u.email);
-      const updated = editUser ? usuarios.map(x => x.id === u.id ? u : x) : [...usuarios, u];
-      setUsuarios(updated);
-      setUserModalOpen(false);
-      setEditUser(null);
-    } catch {
-      alert('Error al guardar usuario.');
-    }
-  };
-
-  const handleResetPassword = async (u: Usuario) => {
-    if (!u.email || u.email.endsWith('@vivens.local')) {
-      alert(`El usuario "${u.nombre}" no tiene un correo real configurado. Edítalo y agrega un correo válido.`);
-      return;
-    }
-    if (!confirm(`¿Enviar email de recuperación de contraseña a ${u.email}?`)) return;
-    try {
-      await fsSendPasswordReset(u.email);
-      alert(`✅ Email enviado a ${u.email}. El usuario recibirá un link para restablecer su contraseña.`);
-    } catch {
-      alert('Error al enviar el email. Verifica que el correo sea válido.');
-    }
-  };
-
-  const handleDeleteUser = async (id: string) => {
-    if (id === currentUser.id) { alert('No puedes eliminar tu propio usuario.'); return; }
-    if (!confirm('¿Eliminar este usuario?')) return;
-    try {
-      await fsDeleteUsuario(id);
-      setUsuarios(usuarios.filter(u => u.id !== id));
-    } catch {
-      alert('Error al eliminar usuario.');
-    }
-  };
-
   return (
     <div className="min-h-screen bg-gradient-to-br from-teal-50 to-slate-100">
       {/* Nav */}
       <nav className="text-white px-6 py-3 flex items-center gap-3 shadow-lg" style={{ background: 'linear-gradient(135deg, #0f766e, #0d9488)' }}>
+        {onHome && (
+          <button onClick={onHome} className="text-xs bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-lg transition-colors shrink-0" title="Volver a módulos">
+            ⌂ Módulos
+          </button>
+        )}
         {/* Vivens logo mark mini */}
         <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center shrink-0">
           <svg width="20" height="20" viewBox="0 0 56 56" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -737,7 +698,7 @@ function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onV
       <div className="bg-white border-b border-gray-200 sticky top-0 z-10">
         <div className="overflow-x-auto scrollbar-none">
           <div className="flex gap-1 max-w-6xl mx-auto px-2 min-w-max">
-            {(['equipos', 'reportes', ...(isAdmin ? ['usuarios', 'ubicaciones', 'configuracion'] : [])] as const).map(t => (
+            {(['equipos', 'reportes', ...(isAdmin ? ['ubicaciones', 'configuracion'] : [])] as const).map(t => (
               <button
                 key={t}
                 onClick={() => setTab(t as typeof tab)}
@@ -745,7 +706,7 @@ function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onV
                   tab === t ? 'border-teal-600 text-teal-700' : 'border-transparent text-gray-500 hover:text-gray-700'
                 }`}
               >
-                {t === 'equipos' ? '🌡️ Equipos' : t === 'reportes' ? '📊 Reportes' : t === 'usuarios' ? '👥 Usuarios' : t === 'ubicaciones' ? '📍 Ubicaciones' : '⚙️ Config'}
+                {t === 'equipos' ? '🌡️ Equipos' : t === 'reportes' ? '📊 Reportes' : t === 'ubicaciones' ? '📍 Ubicaciones' : '⚙️ Config'}
               </button>
             ))}
           </div>
@@ -927,56 +888,6 @@ function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onV
           </>
         )}
 
-        {/* ─── Usuarios tab (admin only) ─── */}
-        {tab === 'usuarios' && isAdmin && (
-          <>
-            <div className="flex items-center justify-between mb-6">
-              <div>
-                <h1 className="text-2xl font-bold text-teal-900">Usuarios del sistema</h1>
-                <p className="text-sm text-gray-500 mt-0.5">{usuarios.length} usuario{usuarios.length !== 1 ? 's' : ''}</p>
-              </div>
-              <button
-                onClick={() => { setEditUser(null); setUserModalOpen(true); }}
-                className="flex items-center gap-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold px-4 py-2.5 rounded-xl text-sm transition-colors shadow-sm"
-              >
-                ➕ Nuevo usuario
-              </button>
-            </div>
-            <div className="bg-white rounded-xl shadow-sm overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-teal-50 text-teal-900 text-xs font-semibold uppercase tracking-wide">
-                  <tr>
-                    <th className="px-4 py-3 text-left">Nombre</th>
-                    <th className="px-4 py-3 text-left">Usuario</th>
-                    <th className="px-4 py-3 text-left">Rol</th>
-                    <th className="px-4 py-3 text-left">Creado</th>
-                    <th className="px-4 py-3 text-right">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {usuarios.map(u => (
-                    <tr key={u.id} className="hover:bg-gray-50">
-                      <td className="px-4 py-3 font-medium text-gray-800">{u.nombre}</td>
-                      <td className="px-4 py-3 font-mono text-gray-600">{u.usuario}</td>
-                      <td className="px-4 py-3">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${u.rol === 'admin' ? 'bg-amber-100 text-amber-800' : u.rol === 'validador' ? 'bg-purple-100 text-purple-800' : 'bg-teal-100 text-teal-800'}`}>
-                          {u.rol === 'admin' ? '👑 Admin' : u.rol === 'validador' ? '🔏 Validador' : '👤 Operador'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-gray-400 text-xs">{new Date(u.creadoEn).toLocaleDateString('es-EC')}</td>
-                      <td className="px-4 py-3 text-right">
-                        <button onClick={() => { setEditUser(u); setUserModalOpen(true); }} className="text-teal-600 hover:text-teal-800 text-xs font-semibold mr-3">Editar</button>
-                        <button onClick={() => handleResetPassword(u)} className="text-orange-500 hover:text-orange-700 text-xs font-semibold mr-3" title="Enviar email de recuperación">🔑 Reset</button>
-                        <button onClick={() => handleDeleteUser(u.id)} className="text-red-500 hover:text-red-700 text-xs font-semibold">Eliminar</button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-
         {/* ─── Ubicaciones tab (admin only) ─── */}
         {tab === 'ubicaciones' && isAdmin && (
           <UbicacionesTab
@@ -990,9 +901,6 @@ function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onV
         )}
       </main>
 
-      {userModalOpen && (
-        <UserModal initial={editUser} termos={termos} onSave={handleSaveUser} onCancel={() => { setUserModalOpen(false); setEditUser(null); }} />
-      )}
       {calibrationTermo && (
         <CalibrationHistory
           termo={calibrationTermo}
@@ -1733,6 +1641,19 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Termohigrometro | null>(null);
   const [showReport, setShowReport] = useState(false);
+  const [pantalla, setPantalla] = useState<Pantalla | null>(null);
+
+  // Si el usuario solo tiene un módulo (y no es admin), entra directo sin pasar por el menú.
+  const modulosPermitidos = currentUser ? modulosDeUsuario(currentUser) : [];
+  const usaMenu = !!currentUser && (currentUser.rol === 'admin' || modulosPermitidos.length !== 1);
+  const pantallaActual: Pantalla | null = !currentUser ? null
+    : !usaMenu ? modulosPermitidos[0] ?? null
+    : pantalla && (pantalla === 'usuarios' ? currentUser.rol === 'admin' : modulosPermitidos.includes(pantalla)) ? pantalla : null;
+  const irAModulos = usaMenu ? () => { setPantalla(null); setSelectedTermo(null); setShowReport(false); } : undefined;
+
+  useEffect(() => {
+    if (pantalla) window.history.pushState({ screen: 'modulo' }, '');
+  }, [pantalla]);
 
   // Push a history entry when entering a sub-screen so the browser back
   // button returns to the dashboard instead of leaving the app.
@@ -1746,10 +1667,11 @@ export default function App() {
     const handlePop = () => {
       if (showReport) setShowReport(false);
       else if (selectedTermo) setSelectedTermo(null);
+      else if (pantalla) setPantalla(null);
     };
     window.addEventListener('popstate', handlePop);
     return () => window.removeEventListener('popstate', handlePop);
-  }, [showReport, selectedTermo]);
+  }, [showReport, selectedTermo, pantalla]);
 
   const handleLogin = (user: Usuario) => setCurrentUser(user);
 
@@ -1758,6 +1680,8 @@ export default function App() {
     setSession(null);
     setCurrentUser(null);
     setSelectedTermo(null);
+    setShowReport(false);
+    setPantalla(null);
   };
 
   const handleSaveTermo = async (t: Termohigrometro) => {
@@ -1807,6 +1731,18 @@ export default function App() {
     return <LoginScreen onLogin={handleLogin} />;
   }
 
+  if (!pantallaActual) {
+    return <ModuleHub currentUser={currentUser} onSelect={setPantalla} onLogout={handleLogout} />;
+  }
+
+  if (pantallaActual === 'usuarios') {
+    return <UsuariosModule currentUser={currentUser} termos={termos} onHome={() => setPantalla(null)} onLogout={handleLogout} />;
+  }
+
+  if (pantallaActual === 'inventario') {
+    return <InventarioModule currentUser={currentUser} ubicaciones={ubicaciones} onHome={irAModulos} onLogout={handleLogout} />;
+  }
+
   if (selectedTermo) {
     return (
       <RegistroScreen
@@ -1842,6 +1778,7 @@ export default function App() {
         onEdit={t => { setEditTarget(t); setModalOpen(true); }}
         onDelete={handleDelete}
         onLogout={handleLogout}
+        onHome={irAModulos}
         onReport={currentUser.rol !== 'operador' ? () => setShowReport(true) : undefined}
         onUbicacionRename={(oldNombre, newNombre) => {
           setTermos(prev => prev.map(t => t.ubicacion === oldNombre ? { ...t, ubicacion: newNombre } : t));

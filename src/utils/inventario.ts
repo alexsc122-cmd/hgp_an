@@ -1,0 +1,249 @@
+import {
+  doc, setDoc, deleteDoc, collection, getDocs, query, orderBy, limit, runTransaction,
+} from 'firebase/firestore';
+import { db } from '../firebase';
+
+// ─── Tipos ────────────────────────────────────────────────────────────────────
+
+export interface Producto {
+  id: string;
+  nombre: string;
+  presentacion: string;   // tableta, ampolla, frasco…
+  concentracion: string;  // 500 mg, 1 g/10 mL…
+  unidad: string;         // unidad de conteo
+  stockMinimo: number;
+  activo: boolean;
+  creadoEn: string;
+}
+
+export interface Lote {
+  id: string;
+  productoId: string;
+  lote: string;
+  vencimiento: string;    // YYYY-MM-DD
+  ubicacion: string;
+  cantidad: number;
+  actualizadoEn: string;
+}
+
+export type TipoMovimiento = 'entrada' | 'salida' | 'transferencia' | 'ajuste';
+
+export interface Movimiento {
+  id: string;
+  fecha: string;          // ISO
+  tipo: TipoMovimiento;
+  productoId: string;
+  productoNombre: string;
+  lote: string;
+  vencimiento: string;
+  ubicacion: string;
+  ubicacionDestino?: string;
+  cantidad: number;       // positiva; en ajustes = diferencia (con signo)
+  saldo: number;          // saldo del lote (origen) tras el movimiento
+  motivo: string;
+  usuario: string;
+}
+
+export interface CocheItem { productoId: string; cantidadRequerida: number }
+
+export interface RevisionCoche { fecha: string; usuario: string; observacion: string; conforme: boolean }
+
+export interface CocheParo {
+  id: string;
+  nombre: string;         // también es la "ubicación" de su stock
+  area: string;
+  items: CocheItem[];
+  ultimaRevision?: RevisionCoche;
+  creadoEn: string;
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+const slug = (s: string) => s.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
+
+export const loteDocId = (productoId: string, lote: string, ubicacion: string) =>
+  `${productoId}__${slug(lote)}__${slug(ubicacion)}`;
+
+const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+/** Días hasta el vencimiento (negativo = vencido). */
+export function diasParaVencer(vencimiento: string, hoy = new Date()): number {
+  const [y, m, d] = vencimiento.split('-').map(Number);
+  const v = new Date(y, (m || 1) - 1, d || 1);
+  const h = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  return Math.round((v.getTime() - h.getTime()) / 86400000);
+}
+
+export type Semaforo = 'vencido' | 'rojo' | 'ambar' | 'amarillo' | 'ok';
+
+export function semaforo(vencimiento: string): Semaforo {
+  const d = diasParaVencer(vencimiento);
+  if (d < 0) return 'vencido';
+  if (d <= 30) return 'rojo';
+  if (d <= 60) return 'ambar';
+  if (d <= 90) return 'amarillo';
+  return 'ok';
+}
+
+export const SEMAFORO_INFO: Record<Semaforo, { label: string; cls: string }> = {
+  vencido:  { label: 'Vencido',   cls: 'bg-gray-800 text-white' },
+  rojo:     { label: '≤ 30 días', cls: 'bg-red-100 text-red-800 border border-red-200' },
+  ambar:    { label: '≤ 60 días', cls: 'bg-orange-100 text-orange-800 border border-orange-200' },
+  amarillo: { label: '≤ 90 días', cls: 'bg-yellow-100 text-yellow-800 border border-yellow-200' },
+  ok:       { label: '> 90 días', cls: 'bg-green-100 text-green-800 border border-green-200' },
+};
+
+export function fmtFecha(v: string): string {
+  if (!v) return '';
+  const [y, m, d] = v.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+// ─── Lecturas ─────────────────────────────────────────────────────────────────
+
+export async function invLoadProductos(): Promise<Producto[]> {
+  const snap = await getDocs(collection(db, 'productos'));
+  return snap.docs.map(d => d.data() as Producto).sort((a, b) => a.nombre.localeCompare(b.nombre));
+}
+
+export async function invLoadLotes(): Promise<Lote[]> {
+  const snap = await getDocs(collection(db, 'lotes'));
+  return snap.docs.map(d => d.data() as Lote);
+}
+
+export async function invLoadMovimientos(max = 500): Promise<Movimiento[]> {
+  const snap = await getDocs(query(collection(db, 'movimientos'), orderBy('fecha', 'desc'), limit(max)));
+  return snap.docs.map(d => d.data() as Movimiento);
+}
+
+export async function invLoadCoches(): Promise<CocheParo[]> {
+  const snap = await getDocs(collection(db, 'cochesParo'));
+  return snap.docs.map(d => d.data() as CocheParo).sort((a, b) => a.nombre.localeCompare(b.nombre));
+}
+
+// ─── Catálogo / coches ────────────────────────────────────────────────────────
+
+export async function invSaveProducto(p: Producto): Promise<void> {
+  await setDoc(doc(db, 'productos', p.id), p);
+}
+
+export async function invDeleteProducto(id: string): Promise<void> {
+  await deleteDoc(doc(db, 'productos', id));
+}
+
+export async function invSaveCoche(c: CocheParo): Promise<void> {
+  // Firestore no acepta undefined
+  await setDoc(doc(db, 'cochesParo', c.id), JSON.parse(JSON.stringify(c)));
+}
+
+export async function invDeleteCoche(id: string): Promise<void> {
+  await deleteDoc(doc(db, 'cochesParo', id));
+}
+
+// ─── Movimientos (transaccionales: stock y kardex siempre cuadran) ────────────
+
+interface BaseMov {
+  producto: Producto;
+  lote: string;
+  vencimiento: string;
+  ubicacion: string;
+  cantidad: number;
+  motivo: string;
+  usuario: string;
+}
+
+export class StockError extends Error {}
+
+/** Registra una entrada: suma al lote (lo crea si no existe). */
+export async function invEntrada(m: BaseMov): Promise<void> {
+  const loteId = loteDocId(m.producto.id, m.lote, m.ubicacion);
+  await runTransaction(db, async tx => {
+    const ref = doc(db, 'lotes', loteId);
+    const snap = await tx.get(ref);
+    const prev = snap.exists() ? (snap.data() as Lote) : null;
+    if (prev && prev.vencimiento !== m.vencimiento) {
+      throw new StockError(`El lote ${m.lote} ya existe en ${m.ubicacion} con vencimiento ${fmtFecha(prev.vencimiento)}. Verifica la fecha.`);
+    }
+    const saldo = (prev?.cantidad ?? 0) + m.cantidad;
+    const now = new Date().toISOString();
+    tx.set(ref, {
+      id: loteId, productoId: m.producto.id, lote: m.lote.trim(), vencimiento: m.vencimiento,
+      ubicacion: m.ubicacion.trim(), cantidad: saldo, actualizadoEn: now,
+    } satisfies Lote);
+    const movId = newId();
+    tx.set(doc(db, 'movimientos', movId), {
+      id: movId, fecha: now, tipo: 'entrada', productoId: m.producto.id, productoNombre: m.producto.nombre,
+      lote: m.lote.trim(), vencimiento: m.vencimiento, ubicacion: m.ubicacion.trim(),
+      cantidad: m.cantidad, saldo, motivo: m.motivo, usuario: m.usuario,
+    } satisfies Movimiento);
+  });
+}
+
+/** Salida desde un lote existente. Falla si no hay stock suficiente. */
+export async function invSalida(lote: Lote, producto: Producto, cantidad: number, motivo: string, usuario: string): Promise<void> {
+  await runTransaction(db, async tx => {
+    const ref = doc(db, 'lotes', lote.id);
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new StockError('El lote ya no existe.');
+    const cur = snap.data() as Lote;
+    if (cur.cantidad < cantidad) throw new StockError(`Stock insuficiente: el lote ${cur.lote} tiene ${cur.cantidad}.`);
+    const saldo = cur.cantidad - cantidad;
+    const now = new Date().toISOString();
+    tx.update(ref, { cantidad: saldo, actualizadoEn: now });
+    const movId = newId();
+    tx.set(doc(db, 'movimientos', movId), {
+      id: movId, fecha: now, tipo: 'salida', productoId: producto.id, productoNombre: producto.nombre,
+      lote: cur.lote, vencimiento: cur.vencimiento, ubicacion: cur.ubicacion,
+      cantidad, saldo, motivo, usuario,
+    } satisfies Movimiento);
+  });
+}
+
+/** Mueve unidades de un lote a otra ubicación (p. ej. Bodega → Coche de paro). */
+export async function invTransferencia(lote: Lote, producto: Producto, cantidad: number, destino: string, motivo: string, usuario: string): Promise<void> {
+  const destId = loteDocId(producto.id, lote.lote, destino);
+  if (destId === lote.id) throw new StockError('El destino es la misma ubicación.');
+  await runTransaction(db, async tx => {
+    const ref = doc(db, 'lotes', lote.id);
+    const dref = doc(db, 'lotes', destId);
+    const [snap, dsnap] = await Promise.all([tx.get(ref), tx.get(dref)]);
+    if (!snap.exists()) throw new StockError('El lote ya no existe.');
+    const cur = snap.data() as Lote;
+    if (cur.cantidad < cantidad) throw new StockError(`Stock insuficiente: el lote ${cur.lote} tiene ${cur.cantidad}.`);
+    const now = new Date().toISOString();
+    const saldo = cur.cantidad - cantidad;
+    tx.update(ref, { cantidad: saldo, actualizadoEn: now });
+    const destPrev = dsnap.exists() ? (dsnap.data() as Lote).cantidad : 0;
+    tx.set(dref, {
+      id: destId, productoId: producto.id, lote: cur.lote, vencimiento: cur.vencimiento,
+      ubicacion: destino.trim(), cantidad: destPrev + cantidad, actualizadoEn: now,
+    } satisfies Lote);
+    const movId = newId();
+    tx.set(doc(db, 'movimientos', movId), {
+      id: movId, fecha: now, tipo: 'transferencia', productoId: producto.id, productoNombre: producto.nombre,
+      lote: cur.lote, vencimiento: cur.vencimiento, ubicacion: cur.ubicacion, ubicacionDestino: destino.trim(),
+      cantidad, saldo, motivo, usuario,
+    } satisfies Movimiento);
+  });
+}
+
+/** Ajuste por conteo físico: fija la cantidad real y registra la diferencia. */
+export async function invAjuste(lote: Lote, producto: Producto, nuevaCantidad: number, motivo: string, usuario: string): Promise<void> {
+  await runTransaction(db, async tx => {
+    const ref = doc(db, 'lotes', lote.id);
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new StockError('El lote ya no existe.');
+    const cur = snap.data() as Lote;
+    const diff = nuevaCantidad - cur.cantidad;
+    if (diff === 0) throw new StockError('La cantidad es igual a la actual.');
+    const now = new Date().toISOString();
+    tx.update(ref, { cantidad: nuevaCantidad, actualizadoEn: now });
+    const movId = newId();
+    tx.set(doc(db, 'movimientos', movId), {
+      id: movId, fecha: now, tipo: 'ajuste', productoId: producto.id, productoNombre: producto.nombre,
+      lote: cur.lote, vencimiento: cur.vencimiento, ubicacion: cur.ubicacion,
+      cantidad: diff, saldo: nuevaCantidad, motivo, usuario,
+    } satisfies Movimiento);
+  });
+}
