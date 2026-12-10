@@ -30,6 +30,7 @@ import TermoModal from './components/TermoModal';
 import LoginScreen from './components/LoginScreen';
 import ModuleHub, { Pantalla } from './components/ModuleHub';
 import UsuariosModule from './components/UsuariosModule';
+import AppShell from './components/AppShell';
 import InventarioModule from './components/InventarioModule';
 import ReportesTab from './components/ReportesTab';
 import PrintHeader from './components/PrintHeader';
@@ -580,7 +581,7 @@ interface DashboardProps {
   onExceptionalDaysChange: (days: ExceptionalDay[]) => void;
 }
 
-function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onView, onAdd, onEdit, onDelete, onLogout, onHome, onReport, onUbicacionRename, exceptionalDays, onExceptionalDaysChange }: DashboardProps) {
+function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onView, onAdd, onEdit, onDelete, onReport, onUbicacionRename, exceptionalDays, onExceptionalDaysChange }: DashboardProps) {
   const [tab, setTab] = useState<'equipos' | 'reportes' | 'ubicaciones' | 'configuracion'>('equipos');
   const [calibrationTermo, setCalibrationTermo] = useState<Termohigrometro | null>(null);
   const [limpiezaTermo, setLimpiezaTermo] = useState<Termohigrometro | null>(null);
@@ -647,55 +648,32 @@ function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onV
   }, [termos]);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-teal-50 to-slate-100">
-      {/* Nav */}
-      <nav className="text-white px-6 py-3 flex items-center gap-3 shadow-lg" style={{ background: 'linear-gradient(135deg, #0f766e, #0d9488)' }}>
-        {onHome && (
-          <button onClick={onHome} className="text-xs bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-lg transition-colors shrink-0" title="Volver a módulos">
-            ⌂ Módulos
-          </button>
-        )}
-        {/* Vivens logo mark mini */}
-        <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center shrink-0">
-          <svg width="20" height="20" viewBox="0 0 56 56" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <circle cx="22" cy="24" r="12" fill="#f97316" fillOpacity="0.9"/>
-            <circle cx="34" cy="24" r="12" fill="white" fillOpacity="0.7"/>
-            <circle cx="28" cy="34" r="12" fill="#fb923c" fillOpacity="0.6"/>
-          </svg>
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="font-bold text-base leading-tight">VIVENS — Control de Temperatura y Humedad</div>
-          <div className="text-xs text-teal-100">Clínica Renal El Puyo — Ecuador</div>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="text-right hidden sm:block">
-            <div className="text-xs font-semibold text-white">{currentUser.nombre}</div>
-            <div className="text-xs text-teal-200">{currentUser.rol === 'admin' ? '👑 Administrador' : currentUser.rol === 'validador' ? '🔏 Validador' : '👤 Operador'}</div>
+    <div className="min-h-screen bg-slate-50">
+      {/* Encabezado */}
+      <header className="bg-white border-b border-slate-200 no-print">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-slate-800">Control de temperatura y humedad</h1>
+            <p className="text-sm text-slate-500">Cadena de frío y condiciones ambientales</p>
           </div>
           {onReport && (
             <button
               onClick={onReport}
-              className="relative text-xs bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1"
+              className="relative bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold px-4 py-2 rounded-lg text-sm transition-colors"
             >
-              📊 Reporte
+              📊 Reporte de cumplimiento
               {pendingCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-xs font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 leading-none">
+                <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[20px] h-5 flex items-center justify-center px-1 leading-none">
                   {pendingCount}
                 </span>
               )}
             </button>
           )}
-          <button
-            onClick={onLogout}
-            className="text-xs bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-lg transition-colors"
-          >
-            Cerrar sesión
-          </button>
         </div>
-      </nav>
+      </header>
 
       {/* Tabs — scrollable on mobile */}
-      <div className="bg-white border-b border-gray-200 sticky top-0 z-10">
+      <div className="bg-white border-b border-gray-200 sticky top-[52px] lg:top-0 z-20">
         <div className="overflow-x-auto scrollbar-none">
           <div className="flex gap-1 max-w-6xl mx-auto px-2 min-w-max">
             {(['equipos', 'reportes', ...(isAdmin ? ['ubicaciones', 'configuracion'] : [])] as const).map(t => (
@@ -1739,16 +1717,28 @@ export default function App() {
     return <LoginScreen onLogin={handleLogin} />;
   }
 
+  const shell = (children: React.ReactNode) => (
+    <AppShell
+      currentUser={currentUser}
+      activo={pantallaActual}
+      mostrarInicio={usaMenu}
+      onNavigate={p => { setPantalla(p); setSelectedTermo(null); setShowReport(false); }}
+      onLogout={handleLogout}
+    >
+      {children}
+    </AppShell>
+  );
+
   if (!pantallaActual) {
-    return <ModuleHub currentUser={currentUser} onSelect={setPantalla} onLogout={handleLogout} />;
+    return shell(<ModuleHub currentUser={currentUser} onSelect={setPantalla} onLogout={handleLogout} />);
   }
 
   if (pantallaActual === 'usuarios') {
-    return <UsuariosModule currentUser={currentUser} termos={termos} onHome={() => setPantalla(null)} onLogout={handleLogout} />;
+    return shell(<UsuariosModule currentUser={currentUser} termos={termos} onHome={() => setPantalla(null)} onLogout={handleLogout} />);
   }
 
   if (pantallaActual === 'inventario') {
-    return <InventarioModule currentUser={currentUser} ubicaciones={ubicaciones} onHome={irAModulos} onLogout={handleLogout} etiquetaInicial={etiquetaQR} onEtiquetaCerrada={cerrarEtiquetaQR} />;
+    return shell(<InventarioModule currentUser={currentUser} ubicaciones={ubicaciones} onHome={irAModulos} onLogout={handleLogout} etiquetaInicial={etiquetaQR} onEtiquetaCerrada={cerrarEtiquetaQR} />);
   }
 
   if (selectedTermo) {
@@ -1773,7 +1763,7 @@ export default function App() {
     );
   }
 
-  return (
+  return shell(
     <>
       <Dashboard
         termos={visibleTermos}

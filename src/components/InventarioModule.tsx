@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Usuario } from '../types';
-import { ModuleNav } from './ModuleHub';
 import { EtiquetaVirtual, EtiquetasQRTab } from './InventarioEtiquetas';
 import {
   Producto, Lote, Movimiento, CocheParo, CocheItem, TipoMovimiento, StockError,
@@ -363,7 +362,7 @@ function CocheModal({ inicial, productos, existentes, onClose, onSaved }: {
 
 // ─── Módulo principal ─────────────────────────────────────────────────────────
 
-export default function InventarioModule({ currentUser, ubicaciones, onHome, onLogout, etiquetaInicial, onEtiquetaCerrada }: {
+export default function InventarioModule({ currentUser, ubicaciones, etiquetaInicial, onEtiquetaCerrada }: {
   currentUser: Usuario;
   ubicaciones: string[];
   etiquetaInicial?: string | null;
@@ -492,7 +491,6 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <ModuleNav titulo="Inventario y Vencimientos" currentUser={currentUser} onHome={onHome} onLogout={onLogout} />
 
       {/* Encabezado */}
       <header className="bg-white border-b border-slate-200 no-print">
@@ -525,7 +523,7 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
       </header>
 
       {/* Pestañas */}
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200 no-print">
+      <div className="sticky top-[52px] lg:top-0 z-20 bg-white border-b border-slate-200 no-print">
         <div className="overflow-x-auto scrollbar-none">
           <div className="flex gap-1 max-w-6xl mx-auto px-2 sm:px-4 min-w-max">
             {tabs.map(t => (

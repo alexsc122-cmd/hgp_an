@@ -37,7 +37,7 @@ export function ModuleNav({ titulo, currentUser, onHome, onLogout, children }: {
   );
 }
 
-export default function ModuleHub({ currentUser, onSelect, onLogout }: {
+export default function ModuleHub({ currentUser, onSelect }: {
   currentUser: Usuario;
   onSelect: (p: Pantalla) => void;
   onLogout: () => void;
@@ -55,7 +55,6 @@ export default function ModuleHub({ currentUser, onSelect, onLogout }: {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <ModuleNav titulo="Sistema de Gestión" currentUser={currentUser} onLogout={onLogout} />
       <main className="max-w-5xl mx-auto px-4 py-10 sm:py-14">
         <p className="text-sm font-medium text-teal-700 fade-up">{saludo}</p>
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-800 mt-1 fade-up">{currentUser.nombre}</h1>

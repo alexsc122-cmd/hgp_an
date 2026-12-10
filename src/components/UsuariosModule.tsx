@@ -4,9 +4,8 @@ import {
   fsLoadUsuarios, fsSaveUsuario, fsDeleteUsuario, fsAuthCreateUser, fsSendPasswordReset,
 } from '../utils/firestore';
 import UserModal from './UserModal';
-import { ModuleNav } from './ModuleHub';
 
-export default function UsuariosModule({ currentUser, termos, onHome, onLogout }: {
+export default function UsuariosModule({ currentUser, termos }: {
   currentUser: Usuario;
   termos: Termohigrometro[];
   onHome: () => void;
@@ -59,7 +58,6 @@ export default function UsuariosModule({ currentUser, termos, onHome, onLogout }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-teal-50 to-slate-100">
-      <ModuleNav titulo="Usuarios" currentUser={currentUser} onHome={onHome} onLogout={onLogout} />
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
         <div className="flex items-center justify-between mb-6 gap-3">
           <div>
