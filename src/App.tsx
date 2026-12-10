@@ -1641,7 +1641,15 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Termohigrometro | null>(null);
   const [showReport, setShowReport] = useState(false);
-  const [pantalla, setPantalla] = useState<Pantalla | null>(null);
+  // QR de percha: /?etiqueta=<productoId> abre la etiqueta virtual en Inventario
+  const [etiquetaQR, setEtiquetaQR] = useState<string | null>(() => new URLSearchParams(window.location.search).get('etiqueta'));
+  const [pantalla, setPantalla] = useState<Pantalla | null>(() => (etiquetaQR ? 'inventario' : null));
+  const cerrarEtiquetaQR = () => {
+    setEtiquetaQR(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('etiqueta');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search);
+  };
 
   // Si el usuario solo tiene un módulo (y no es admin), entra directo sin pasar por el menú.
   const modulosPermitidos = currentUser ? modulosDeUsuario(currentUser) : [];
@@ -1740,7 +1748,7 @@ export default function App() {
   }
 
   if (pantallaActual === 'inventario') {
-    return <InventarioModule currentUser={currentUser} ubicaciones={ubicaciones} onHome={irAModulos} onLogout={handleLogout} />;
+    return <InventarioModule currentUser={currentUser} ubicaciones={ubicaciones} onHome={irAModulos} onLogout={handleLogout} etiquetaInicial={etiquetaQR} onEtiquetaCerrada={cerrarEtiquetaQR} />;
   }
 
   if (selectedTermo) {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Usuario } from '../types';
 import { ModuleNav } from './ModuleHub';
+import { EtiquetaVirtual, EtiquetasQRTab } from './InventarioEtiquetas';
 import {
   Producto, Lote, Movimiento, CocheParo, CocheItem, TipoMovimiento, StockError,
   invLoadProductos, invLoadLotes, invLoadMovimientos, invLoadCoches,
@@ -9,11 +10,11 @@ import {
   diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha,
 } from '../utils/inventario';
 
-type Tab = 'alertas' | 'stock' | 'coches' | 'movimientos' | 'productos';
+type Tab = 'alertas' | 'stock' | 'coches' | 'etiquetas' | 'movimientos' | 'productos';
 
 const input = 'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400';
 const label = 'block text-xs font-semibold text-gray-600 mb-1';
-const btnPrimary = 'bg-teal-700 hover:bg-teal-800 text-white font-semibold px-4 py-2 rounded-lg text-sm transition-colors disabled:opacity-50';
+const btnPrimary = 'bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-semibold px-4 py-2 rounded-xl text-sm shadow-sm transition-all disabled:opacity-50';
 const btnGhost = 'px-4 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 transition-colors';
 
 const nombreProducto = (p?: Producto) =>
@@ -362,9 +363,11 @@ function CocheModal({ inicial, productos, existentes, onClose, onSaved }: {
 
 // ─── Módulo principal ─────────────────────────────────────────────────────────
 
-export default function InventarioModule({ currentUser, ubicaciones, onHome, onLogout }: {
+export default function InventarioModule({ currentUser, ubicaciones, onHome, onLogout, etiquetaInicial, onEtiquetaCerrada }: {
   currentUser: Usuario;
   ubicaciones: string[];
+  etiquetaInicial?: string | null;
+  onEtiquetaCerrada?: () => void;
   onHome?: () => void;
   onLogout: () => void;
 }) {
@@ -381,6 +384,8 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
   const [busca, setBusca] = useState('');
   const [filtroUbic, setFiltroUbic] = useState('');
   const [filtroMovProd, setFiltroMovProd] = useState('');
+  const [etiqueta, setEtiqueta] = useState<string | null>(etiquetaInicial ?? null);
+  const cerrarEtiqueta = () => { setEtiqueta(null); onEtiquetaCerrada?.(); };
 
   const recargar = async () => {
     try {
@@ -469,44 +474,72 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
     { id: 'alertas', label: '🚨 Alertas', badge: conteo.vencido + conteo.rojo + bajoMinimo.length },
     { id: 'stock', label: '📦 Stock' },
     { id: 'coches', label: '🚑 Coches de paro', badge: cochesConProblema },
+    { id: 'etiquetas', label: '🏷️ Etiquetas QR' },
     { id: 'movimientos', label: '📋 Kardex' },
     { id: 'productos', label: '🧾 Productos' },
   ];
 
-  const tarjeta = (n: number, t: string, cls: string) => (
-    <div className={`rounded-xl p-4 ${cls}`}>
-      <div className="text-2xl font-bold">{n}</div>
-      <div className="text-xs font-semibold">{t}</div>
+  const tarjeta = (n: number, t: string, cls: string, icono = '') => (
+    <div className={`relative overflow-hidden rounded-2xl p-4 text-white shadow-lg bg-gradient-to-br ${cls} hover:-translate-y-0.5 transition-transform`}>
+      <div className="absolute -right-2 -bottom-3 text-6xl opacity-20 select-none">{icono}</div>
+      <div className="text-3xl font-black leading-none">{n}</div>
+      <div className="text-xs font-semibold mt-1 opacity-95">{t}</div>
     </div>
   );
+  const totalUnidades = conStock.reduce((s, l) => s + l.cantidad, 0);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-teal-50 to-slate-100">
+    <div className="min-h-screen bg-slate-50">
       <ModuleNav titulo="Inventario y Vencimientos" currentUser={currentUser} onHome={onHome} onLogout={onLogout} />
 
-      <div className="bg-white border-b border-gray-200 sticky top-0 z-10">
+      {/* Hero */}
+      <header className="relative overflow-hidden bg-gradient-to-br from-teal-700 via-emerald-600 to-cyan-600 text-white no-print">
+        <div className="absolute -top-16 -right-10 w-64 h-64 rounded-full bg-white/10 blur-2xl" />
+        <div className="absolute -bottom-20 left-10 w-72 h-72 rounded-full bg-cyan-300/20 blur-3xl" />
+        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 py-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-emerald-100 font-semibold">Farmacia · Bodega · Coches de paro</p>
+              <h1 className="text-2xl sm:text-3xl font-black mt-1">📦 Inventario inteligente</h1>
+            </div>
+            <div className="flex gap-3 text-center">
+              {[
+                { n: productos.filter(p => p.activo).length, t: 'productos' },
+                { n: conStock.length, t: 'lotes' },
+                { n: totalUnidades, t: 'unidades' },
+              ].map(k => (
+                <div key={k.t} className="bg-white/15 backdrop-blur rounded-2xl px-4 py-2 min-w-[78px]">
+                  <div className="text-xl font-black leading-none">{k.n}</div>
+                  <div className="text-[11px] text-emerald-50">{k.t}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="mt-5 grid grid-cols-2 sm:flex gap-2">
+            <button onClick={() => setMov({ tipo: 'entrada' })} className="bg-white text-emerald-700 hover:bg-emerald-50 font-bold px-4 py-2.5 rounded-xl text-sm shadow-md transition-all hover:-translate-y-0.5">➕ Entrada</button>
+            <button onClick={() => setMov({ tipo: 'salida' })} className="bg-white text-rose-600 hover:bg-rose-50 font-bold px-4 py-2.5 rounded-xl text-sm shadow-md transition-all hover:-translate-y-0.5">➖ Salida</button>
+            <button onClick={() => setMov({ tipo: 'transferencia' })} className="bg-white/15 hover:bg-white/25 border border-white/30 font-bold px-4 py-2.5 rounded-xl text-sm transition-all">↔️ Transferir</button>
+            {puedeAdministrar && <button onClick={() => setMov({ tipo: 'ajuste' })} className="bg-white/15 hover:bg-white/25 border border-white/30 font-bold px-4 py-2.5 rounded-xl text-sm transition-all">⚖️ Ajuste</button>}
+          </div>
+        </div>
+      </header>
+
+      {/* Pestañas tipo píldora */}
+      <div className="sticky top-0 z-10 bg-slate-50/85 backdrop-blur border-b border-slate-200 no-print">
         <div className="overflow-x-auto scrollbar-none">
-          <div className="flex gap-1 max-w-6xl mx-auto px-2 min-w-max">
+          <div className="flex gap-2 max-w-6xl mx-auto px-4 sm:px-6 py-3 min-w-max">
             {tabs.map(t => (
               <button key={t.id} onClick={() => setTab(t.id)}
-                className={`px-4 py-3 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${tab === t.id ? 'border-teal-600 text-teal-700' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+                className={`px-4 py-2 text-sm font-semibold rounded-full whitespace-nowrap transition-all ${tab === t.id ? 'bg-slate-900 text-white shadow-md' : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'}`}>
                 {t.label}
-                {!!t.badge && <span className="ml-1.5 bg-red-500 text-white text-xs rounded-full px-1.5">{t.badge}</span>}
+                {!!t.badge && <span className="ml-1.5 bg-rose-500 text-white text-xs rounded-full px-1.5 py-0.5">{t.badge}</span>}
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      {/* Acciones rápidas */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 flex flex-wrap gap-2">
-        <button onClick={() => setMov({ tipo: 'entrada' })} className="bg-green-600 hover:bg-green-700 text-white font-semibold px-4 py-2 rounded-lg text-sm">➕ Entrada</button>
-        <button onClick={() => setMov({ tipo: 'salida' })} className="bg-red-600 hover:bg-red-700 text-white font-semibold px-4 py-2 rounded-lg text-sm">➖ Salida</button>
-        <button onClick={() => setMov({ tipo: 'transferencia' })} className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-lg text-sm">↔️ Transferir</button>
-        {puedeAdministrar && <button onClick={() => setMov({ tipo: 'ajuste' })} className="bg-gray-600 hover:bg-gray-700 text-white font-semibold px-4 py-2 rounded-lg text-sm">⚖️ Ajuste</button>}
-      </div>
-
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+      <main key={tab} className="max-w-6xl mx-auto px-4 sm:px-6 py-6 fade-up">
         {loading ? (
           <div className="text-center py-16 text-gray-400">Cargando inventario…</div>
         ) : (<>
@@ -515,14 +548,14 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
         {tab === 'alertas' && (
           <div className="space-y-6">
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {tarjeta(conteo.vencido, 'Lotes vencidos', 'bg-gray-800 text-white')}
-              {tarjeta(conteo.rojo, 'Vencen ≤ 30 días', 'bg-red-100 text-red-800')}
-              {tarjeta(conteo.ambar, 'Vencen 31–60 días', 'bg-orange-100 text-orange-800')}
-              {tarjeta(conteo.amarillo, 'Vencen 61–90 días', 'bg-yellow-100 text-yellow-800')}
-              {tarjeta(bajoMinimo.length, 'Bajo stock mínimo', 'bg-purple-100 text-purple-800')}
+              {tarjeta(conteo.vencido, 'Lotes vencidos', 'from-slate-700 to-slate-900', '⛔')}
+              {tarjeta(conteo.rojo, 'Vencen ≤ 30 días', 'from-rose-500 to-red-600', '🔥')}
+              {tarjeta(conteo.ambar, 'Vencen 31–60 días', 'from-orange-400 to-amber-600', '⏳')}
+              {tarjeta(conteo.amarillo, 'Vencen 61–90 días', 'from-yellow-400 to-amber-500', '📅')}
+              {tarjeta(bajoMinimo.length, 'Bajo stock mínimo', 'from-violet-500 to-fuchsia-600', '📉')}
             </div>
 
-            <section className="bg-white rounded-xl shadow-sm overflow-x-auto">
+            <section className="bg-white rounded-2xl shadow-sm ring-1 ring-slate-100 overflow-x-auto">
               <h2 className="px-4 pt-4 pb-2 font-bold text-teal-900">Próximos a vencer (90 días)</h2>
               {porVencer.length === 0 ? <p className="px-4 pb-4 text-sm text-gray-400">✅ Nada vence en los próximos 90 días.</p> : (
                 <table className="w-full text-sm min-w-[640px]">
@@ -553,7 +586,7 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
             </section>
 
             {bajoMinimo.length > 0 && (
-              <section className="bg-white rounded-xl shadow-sm p-4">
+              <section className="bg-white rounded-2xl shadow-sm ring-1 ring-slate-100 p-4">
                 <h2 className="font-bold text-teal-900 mb-2">Bajo stock mínimo</h2>
                 <ul className="text-sm divide-y divide-gray-100">
                   {bajoMinimo.map(p => (
@@ -583,10 +616,10 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
               const total = ls.reduce((s, l) => s + l.cantidad, 0);
               const bajo = !filtroUbic && p.stockMinimo > 0 && total < p.stockMinimo;
               return (
-                <div key={p.id} className="bg-white rounded-xl shadow-sm overflow-hidden">
+                <div key={p.id} className="bg-white rounded-2xl shadow-sm ring-1 ring-slate-100 overflow-hidden">
                   <div className="px-4 py-3 flex items-center gap-2 border-b border-gray-100">
                     <div className="flex-1 min-w-0">
-                      <div className="font-semibold text-gray-800">{nombreProducto(p)}</div>
+                      <button onClick={() => setEtiqueta(p.id)} className="font-bold text-slate-800 hover:text-teal-700 text-left">{nombreProducto(p)} <span className="text-xs text-teal-600">🏷️</span></button>
                       {!p.activo && <span className="text-xs text-gray-400">Inactivo</span>}
                     </div>
                     <div className={`text-right ${bajo ? 'text-purple-700' : 'text-teal-800'}`}>
@@ -594,6 +627,9 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
                       <div className="text-xs">{p.unidad}{bajo ? ` · mín. ${p.stockMinimo}` : ''}</div>
                     </div>
                   </div>
+                  {p.stockMinimo > 0 && !filtroUbic && (
+                    <div className="h-1.5 bg-slate-100"><div className={`h-full ${bajo ? 'bg-gradient-to-r from-violet-500 to-fuchsia-500' : 'bg-gradient-to-r from-emerald-400 to-teal-500'}`} style={{ width: `${Math.min(100, Math.round(total / (p.stockMinimo * 2) * 100))}%` }} /></div>
+                  )}
                   {ls.length === 0 ? <p className="px-4 py-2 text-xs text-gray-400">Sin stock.</p> : (
                     <div className="divide-y divide-gray-50">
                       {ls.map(l => (
@@ -626,7 +662,7 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
             {coches.map(c => {
               const est = estadoCoche(c);
               return (
-                <div key={c.id} className={`bg-white rounded-xl shadow-sm overflow-hidden border-l-4 ${est.ok ? 'border-green-500' : 'border-red-500'}`}>
+                <div key={c.id} className={`bg-white rounded-2xl shadow-sm ring-1 ring-slate-100 overflow-hidden border-l-4 ${est.ok ? 'border-green-500' : 'border-red-500'}`}>
                   <div className="px-4 py-3 flex flex-wrap items-center gap-2 border-b border-gray-100">
                     <div className="flex-1 min-w-0">
                       <div className="font-bold text-teal-900">🚑 {c.nombre}</div>
@@ -682,6 +718,8 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
           </div>
         )}
 
+        {tab === 'etiquetas' && <EtiquetasQRTab productos={productos} onVer={setEtiqueta} />}
+
         {/* ─── Kardex ─── */}
         {tab === 'movimientos' && (
           <div className="space-y-4">
@@ -692,7 +730,7 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
               </select>
               <button onClick={exportarMovimientos} className={`${btnGhost} whitespace-nowrap bg-white`}>⬇️ Exportar CSV</button>
             </div>
-            <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
+            <div className="bg-white rounded-2xl shadow-sm ring-1 ring-slate-100 overflow-x-auto">
               <table className="w-full text-sm min-w-[820px]">
                 <thead className="bg-teal-50 text-teal-900 text-xs uppercase"><tr>
                   <th className="px-3 py-2 text-left">Fecha</th><th className="px-3 py-2 text-left">Tipo</th>
@@ -728,7 +766,7 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
         {tab === 'productos' && (
           <div className="space-y-4">
             {puedeAdministrar && <div className="flex justify-end"><button onClick={() => setProdModal('nuevo')} className={btnPrimary}>➕ Nuevo producto</button></div>}
-            <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
+            <div className="bg-white rounded-2xl shadow-sm ring-1 ring-slate-100 overflow-x-auto">
               <table className="w-full text-sm min-w-[600px]">
                 <thead className="bg-teal-50 text-teal-900 text-xs uppercase"><tr>
                   <th className="px-4 py-2 text-left">Producto</th><th className="px-4 py-2 text-left">Unidad</th>
@@ -764,6 +802,15 @@ export default function InventarioModule({ currentUser, ubicaciones, onHome, onL
         </>)}
       </main>
 
+      {etiqueta && !mov && (
+        <EtiquetaVirtual
+          producto={productos.find(p => p.id === etiqueta)}
+          lotes={lotes}
+          onClose={cerrarEtiqueta}
+          onSalida={l => setMov({ tipo: 'salida', inicial: { productoId: l.productoId, loteId: l.id, ubicacion: l.ubicacion } })}
+          onEntrada={() => setMov({ tipo: 'entrada', inicial: { productoId: etiqueta } })}
+        />
+      )}
       {mov && (
         <MovimientoModal
           tipo={mov.tipo} inicial={mov.inicial} productos={productos} lotes={lotes} ubicaciones={todasUbic}
