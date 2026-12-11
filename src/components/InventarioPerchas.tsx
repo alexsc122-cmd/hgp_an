@@ -139,6 +139,7 @@ function PerchaModal({ inicial, perchas, areas, onClose, onSaved }: {
   const [descripcion, setDescripcion] = useState(inicial?.descripcion ?? '');
   const [cantidad, setCantidad] = useState(1);
   const [error, setError] = useState('');
+  const [otra, setOtra] = useState(false);
 
   const cambiarArea = (a: string) => {
     setArea(a);
@@ -165,8 +166,18 @@ function PerchaModal({ inicial, perchas, areas, onClose, onSaved }: {
         <div className="px-6 py-4 border-b border-slate-100 flex justify-between"><h2 className="font-bold text-slate-800">{inicial ? `Editar percha ${inicial.codigo}` : 'Nueva percha'}</h2><button onClick={onClose} className="text-slate-400 text-xl">✕</button></div>
         <div className="px-6 py-4 space-y-3">
           <div><label className={label}>Área</label>
-            <input list="areas-perchas" value={area} onChange={e => cambiarArea(e.target.value)} disabled={!!inicial} className={input} />
-            <datalist id="areas-perchas">{areas.map(a => <option key={a} value={a} />)}</datalist>
+            {!otra ? (
+              <select value={area} onChange={e => e.target.value === '__otra' ? (setOtra(true), cambiarArea('')) : cambiarArea(e.target.value)} disabled={!!inicial} className={input}>
+                {[...new Set([...areas, area].filter(Boolean))].map(a => <option key={a} value={a}>{a}</option>)}
+                <option value="__otra">＋ Nueva área…</option>
+              </select>
+            ) : (
+              <div className="flex gap-2">
+                <input autoFocus value={area} onChange={e => cambiarArea(e.target.value)} className={input} placeholder="Ej: Farmacia, Bodega insumos, Sala HD" />
+                <button type="button" onClick={() => { setOtra(false); cambiarArea(areas[0] ?? 'Bodega'); }} className="text-xs text-slate-500 px-2">Cancelar</button>
+              </div>
+            )}
+            <p className="text-[11px] text-slate-400 mt-1">Elija un área existente o cree una nueva (Farmacia, Bodega de insumos…).</p>
           </div>
           {!inicial && (
             <div className="grid grid-cols-3 gap-3">

@@ -535,8 +535,8 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
   const prodById = useMemo(() => new Map(productos.map(p => [p.id, p])), [productos]);
   const conStock = useMemo(() => lotes.filter(l => l.cantidad > 0), [lotes]);
   const todasUbic = useMemo(() => [...new Set([
-    ...ubicaciones, ...coches.map(c => c.nombre), ...lotes.map(l => l.ubicacion),
-  ])].filter(Boolean).sort(), [ubicaciones, coches, lotes]);
+    ...ubicaciones, ...coches.map(c => c.nombre), ...lotes.map(l => l.ubicacion), ...perchas.map(p => p.area),
+  ])].filter(Boolean).sort(), [ubicaciones, coches, lotes, perchas]);
 
   const totalPorProducto = useMemo(() => {
     const m = new Map<string, number>();
