@@ -57,12 +57,16 @@ export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada 
       <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl fade-up max-h-[95vh] flex flex-col">
         <div className={`${cabecera[estado]} text-white px-6 pt-5 pb-6 relative`}>
           <button onClick={onClose} className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 text-lg">✕</button>
-          <div className="text-xs font-semibold uppercase tracking-widest opacity-80">Etiqueta virtual{producto.codigoATC ? ` · ${producto.codigoATC}` : ''}</div>
+          <div className="text-xs font-semibold uppercase tracking-widest opacity-80">
+            {producto.tipo === 'dispositivo' ? 'Dispositivo médico' : producto.tipo === 'medicamento' ? 'Medicamento' : 'Etiqueta virtual'}
+            {producto.codigo ? ` · ${producto.codigo}` : ''}{producto.codigoATC ? ` · ATC ${producto.codigoATC}` : ''}
+          </div>
           <h2 className="text-2xl font-bold mt-1 leading-tight pr-10">{producto.nombre}</h2>
           <p className="text-sm opacity-90">{[producto.concentracion, producto.formaFarmaceutica].filter(Boolean).join(' · ')}</p>
           {(producto.envasePrimario || producto.presentacion) && (
             <p className="text-xs opacity-80 mt-0.5">{[producto.envasePrimario, producto.presentacion].filter(Boolean).join(' · ')}</p>
           )}
+          {producto.codigoFicha && <p className="text-[11px] opacity-75 mt-0.5">Ficha MSP: {producto.codigoFicha}</p>}
           {distintivo(producto) && <div className="mt-2"><Circulo p={producto} /></div>}
           <div className="mt-5 flex items-end justify-between gap-4">
             <div>
@@ -130,6 +134,26 @@ export function CirculoNorma({ tipo }: { tipo: 'altoRiesgo' | 'lasa' | 'electrol
       {tipo === 'altoRiesgo' && <><b style={{ fontSize: '8pt' }}>ALTO<br />RIESGO</b><span style={{ fontSize: '7pt' }}>⚠</span></>}
       {tipo === 'lasa' && <b style={{ fontSize: '12pt', letterSpacing: '0.5pt' }}>LASA</b>}
       {tipo === 'electrolito' && <><span style={{ fontSize: '5pt' }}>ELECTROLITO<br />CONCENTRADO</span><b style={{ fontSize: '8pt' }}>DILUIR</b></>}
+    </div>
+  );
+}
+
+/** Etiqueta QR de percha (virtual): el QR abre la ficha en vivo. */
+export function EtiquetaQR({ p, tam }: { p: Producto; tam: 'chica' | 'mediana' | 'grande' }) {
+  const dims = { chica: { w: 50, h: 28, qr: 82, n: 8.5, s: 6.5 }, mediana: { w: 70, h: 38, qr: 116, n: 11, s: 8 }, grande: { w: 95, h: 50, qr: 160, n: 14, s: 10 } }[tam];
+  const d = distintivo(p);
+  const col = d ? COLOR_NORMA[d] : null;
+  const sub = [p.concentracion, p.formaFarmaceutica].filter(Boolean).join(' · ');
+  return (
+    <div style={{ ...ARIAL, width: `${dims.w}mm`, height: `${dims.h}mm`, border: '0.3mm solid #94a3b8', borderRadius: '2mm', boxSizing: 'border-box', background: '#fff', display: 'flex', alignItems: 'center', gap: '2mm', padding: '1.5mm', overflow: 'hidden', borderLeft: col ? `2.5mm solid ${col}` : undefined, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+      <QRCodeSVG value={urlEtiqueta(p.id)} size={dims.qr} level="M" style={{ flexShrink: 0 }} />
+      <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: '0.8mm' }}>
+        <div style={{ fontSize: `${dims.n}pt`, fontWeight: 700, lineHeight: 1.1, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{p.nombre}</div>
+        {sub && <div style={{ fontSize: `${dims.s}pt`, lineHeight: 1.1 }}>{sub}</div>}
+        <div style={{ fontSize: `${dims.s - 0.5}pt`, color: '#334155', fontFamily: 'monospace' }}>{p.codigo || p.codigoATC || ''}</div>
+        {d && <div style={{ fontSize: `${dims.s - 1}pt`, fontWeight: 700, color: col! }}>{d === 'altoRiesgo' ? 'ALTO RIESGO' : d === 'lasa' ? 'LASA' : 'ELECTROLITO · DILUIR'}</div>}
+        <div style={{ fontSize: `${dims.s - 1.5}pt`, color: '#64748b' }}>📱 Escanee: stock, lotes y caducidad</div>
+      </div>
     </div>
   );
 }
@@ -210,9 +234,10 @@ export function RotuloAltoRiesgo() {
 
 // ─── Centro de impresión ──────────────────────────────────────────────────────
 
-type TipoImpresion = 'estanteria' | 'bodega' | 'caduca' | 'distintivos';
+type TipoImpresion = 'qr' | 'estanteria' | 'bodega' | 'caduca' | 'distintivos';
 
 const TIPOS: { id: TipoImpresion; titulo: string; desc: string }[] = [
+  { id: 'qr', titulo: 'QR de percha (virtual)', desc: 'Etiqueta compacta: al escanear abre la ficha en vivo' },
   { id: 'estanteria', titulo: 'Estantería / gaveta', desc: '7.3.2 · 120 × 45 mm · por producto, con QR adjunto' },
   { id: 'bodega', titulo: 'Bodega', desc: '7.2 · 150 × 100 mm · por lote, con QR adjunto' },
   { id: 'caduca', titulo: 'Alertas CADUCA', desc: '7.3.10 · 45 × 55 mm · rojo 2 meses, amarillo 4 meses' },
@@ -221,7 +246,9 @@ const TIPOS: { id: TipoImpresion; titulo: string; desc: string }[] = [
 
 export function EtiquetasQRTab({ productos, lotes, onVer }: { productos: Producto[]; lotes: Lote[]; onVer: (id: string) => void }) {
   const activos = productos.filter(p => p.activo);
-  const [tipo, setTipo] = useState<TipoImpresion>('estanteria');
+  const [tipo, setTipo] = useState<TipoImpresion>('qr');
+  const [tamQR, setTamQR] = useState<'chica' | 'mediana' | 'grande'>('mediana');
+  const [filtroTipo, setFiltroTipo] = useState<'' | 'medicamento' | 'dispositivo'>('');
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busca, setBusca] = useState('');
   const [conQR, setConQR] = useState(true);
@@ -244,11 +271,11 @@ export function EtiquetasQRTab({ productos, lotes, onVer }: { productos: Product
   }, [conStock]);
 
   const q = busca.trim().toLowerCase();
-  const match = (p?: Producto) => !!p && (!q || `${p.nombre} ${p.concentracion} ${p.codigoATC ?? ''}`.toLowerCase().includes(q));
+  const match = (p?: Producto) => !!p && (!filtroTipo || p.tipo === filtroTipo) && (!q || `${p.nombre} ${p.concentracion} ${p.codigoATC ?? ''} ${p.codigo ?? ''} ${p.nombreOriginal ?? ''}`.toLowerCase().includes(q));
 
   const items: { id: string; titulo: string; sub: string; p?: Producto; l?: Lote }[] =
-    tipo === 'estanteria'
-      ? activos.filter(match).map(p => ({ id: p.id, titulo: p.nombre, sub: [p.codigoATC, p.concentracion, p.formaFarmaceutica].filter(Boolean).join(' · '), p }))
+    tipo === 'estanteria' || tipo === 'qr'
+      ? activos.filter(match).map(p => ({ id: p.id, titulo: p.nombre, sub: [p.codigo, p.concentracion, p.formaFarmaceutica].filter(Boolean).join(' · ') || p.nombreOriginal || '', p }))
       : tipo === 'bodega'
         ? conStock.filter(l => match(prodById.get(l.productoId))).sort((a, b) => a.vencimiento.localeCompare(b.vencimiento))
             .map(l => ({ id: l.id, titulo: prodById.get(l.productoId)!.nombre, sub: `Lote ${l.lote} · caduca ${fmtFecha(l.vencimiento)} · ${l.ubicacion}`, p: prodById.get(l.productoId), l }))
@@ -277,7 +304,7 @@ export function EtiquetasQRTab({ productos, lotes, onVer }: { productos: Product
         </p>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
         {TIPOS.map(t => (
           <button key={t.id} onClick={() => cambiarTipo(t.id)}
             className={`text-left rounded-xl border p-3 transition-colors ${tipo === t.id ? 'border-teal-600 bg-teal-50 ring-1 ring-teal-600' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
@@ -292,7 +319,19 @@ export function EtiquetasQRTab({ productos, lotes, onVer }: { productos: Product
           <div className="flex flex-col sm:flex-row gap-2">
             <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar producto, concentración o ATC…"
               className="flex-1 border border-slate-200 rounded-lg px-4 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-400" />
-            {tipo !== 'caduca' && (
+            <select value={filtroTipo} onChange={e => setFiltroTipo(e.target.value as typeof filtroTipo)} className="border border-slate-200 rounded-lg px-3 py-2.5 text-sm bg-white">
+              <option value="">Medicamentos y dispositivos</option>
+              <option value="medicamento">Solo medicamentos</option>
+              <option value="dispositivo">Solo dispositivos médicos</option>
+            </select>
+            {tipo === 'qr' && (
+              <select value={tamQR} onChange={e => setTamQR(e.target.value as typeof tamQR)} className="border border-slate-200 rounded-lg px-3 py-2.5 text-sm bg-white">
+                <option value="chica">Chica 5 × 2,8 cm (≈ 30 por hoja)</option>
+                <option value="mediana">Mediana 7 × 3,8 cm (≈ 14 por hoja)</option>
+                <option value="grande">Grande 9,5 × 5 cm (≈ 10 por hoja)</option>
+              </select>
+            )}
+            {tipo !== 'caduca' && tipo !== 'qr' && (
               <label className="flex items-center gap-2 text-sm bg-white border border-slate-200 rounded-lg px-3">
                 <input type="checkbox" checked={conQR} onChange={e => setConQR(e.target.checked)} className="accent-teal-700" /> Incluir QR
               </label>
@@ -314,7 +353,7 @@ export function EtiquetasQRTab({ productos, lotes, onVer }: { productos: Product
                 <div className="flex-1 min-w-0">
                   <div className="font-semibold text-slate-800 truncate">{it.titulo}</div>
                   <div className="text-xs text-slate-500 truncate">{it.sub}</div>
-                  {tipo !== 'caduca' && faltanDatos(it.p) && <div className="text-[11px] text-amber-700">Faltan datos de la norma (ATC / forma / concentración)</div>}
+                  {tipo !== 'caduca' && tipo !== 'qr' && faltanDatos(it.p) && <div className="text-[11px] text-amber-700">Faltan datos de la norma (ATC / forma / concentración)</div>}
                   {it.l && tipo === 'caduca' && (
                     <span className="inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ background: diasParaVencer(it.l.vencimiento) <= 60 ? COLOR_NORMA.caducaRojo : COLOR_NORMA.caducaAmarillo }}>
                       {diasParaVencer(it.l.vencimiento) <= 60 ? 'ROJA · 2 meses' : 'AMARILLA · 4 meses'}
@@ -357,6 +396,11 @@ export function EtiquetasQRTab({ productos, lotes, onVer }: { productos: Product
       {/* Contenido de impresión (oculto en pantalla) */}
       <div style={{ display: 'none' }}>
         <div ref={ref}>
+          {tipo === 'qr' && (
+            <div style={{ ...flex, gap: '3mm' }}>
+              {elegidos.map(it => <div key={it.id} style={{ breakInside: 'avoid' }}><EtiquetaQR p={it.p!} tam={tamQR} /></div>)}
+            </div>
+          )}
           {tipo === 'estanteria' && (
             <div style={flex}>
               {elegidos.map(it => (
