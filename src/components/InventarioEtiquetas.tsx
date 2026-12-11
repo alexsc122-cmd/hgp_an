@@ -3,7 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useReactToPrint } from 'react-to-print';
 import {
   Producto, Lote, diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha, fechaCaduca,
-  distintivo, COLOR_NORMA, textoPosicion, ORIGEN_QR,
+  distintivo, COLOR_NORMA, textoPosicion, ORIGEN_QR, sinFecha, LOTE_POR_ASIGNAR,
 } from '../utils/inventario';
 
 export const urlEtiqueta = (productoId: string) =>
@@ -11,17 +11,11 @@ export const urlEtiqueta = (productoId: string) =>
 
 // ─── Etiqueta virtual (lo que se ve al escanear el QR de la percha) ───────────
 
-function Circulo({ p }: { p: Producto }) {
-  const d = distintivo(p);
-  if (!d) return null;
-  const col = d === 'electrolito' ? COLOR_NORMA.electrolito : d === 'altoRiesgo' ? COLOR_NORMA.altoRiesgo : COLOR_NORMA.lasa;
-  return (
-    <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-white" style={{ color: col }}>
-      <span className="w-2.5 h-2.5 rounded-full" style={{ background: col }} />
-      {d === 'electrolito' ? 'ELECTROLITO CONCENTRADO · DILUIR' : d === 'altoRiesgo' ? 'ALTO RIESGO' : 'LASA'}
-    </span>
-  );
-}
+const DISTINTIVO_TXT = {
+  altoRiesgo: { t: 'MEDICAMENTO DE ALTO RIESGO', d: 'Doble verificación antes de preparar y administrar.' },
+  lasa: { t: 'LASA · SE PARECE A OTRO', d: 'Nombre o aspecto similar a otro medicamento. Confirme antes de dispensar.' },
+  electrolito: { t: 'ELECTROLITO CONCENTRADO', d: 'Debe diluirse antes de administrar. Nunca en bolo directo.' },
+} as const;
 
 export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada }: {
   producto: Producto | undefined;
@@ -45,74 +39,126 @@ export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada 
   const ls = lotes.filter(l => l.productoId === producto.id && l.cantidad > 0)
     .sort((a, b) => a.vencimiento.localeCompare(b.vencimiento));
   const total = ls.reduce((s, l) => s + l.cantidad, 0);
-  const proximo = ls.find(l => diasParaVencer(l.vencimiento) >= 0);
-  const estado = ls.length === 0 ? 'vacio' : proximo ? semaforo(proximo.vencimiento) : 'vencido';
-  const cabecera: Record<string, string> = {
-    vacio: 'bg-slate-600', vencido: 'bg-slate-800', rojo: 'bg-red-700', amarillo: 'bg-amber-600', ok: 'bg-teal-700',
-  };
+  const proximo = ls.find(l => sinFecha(l.vencimiento) || diasParaVencer(l.vencimiento) >= 0);
+  const vencidos = ls.filter(l => !sinFecha(l.vencimiento) && diasParaVencer(l.vencimiento) < 0);
   const bajo = producto.stockMinimo > 0 && total < producto.stockMinimo;
+  const d = distintivo(producto);
+  const col = d ? COLOR_NORMA[d] : null;
+  const dias = proximo && !sinFecha(proximo.vencimiento) ? diasParaVencer(proximo.vencimiento) : null;
+  const estado = ls.length === 0 ? 'vacio' : !proximo ? 'vencido' : dias === null ? 'sinfecha' : semaforo(proximo.vencimiento);
+  const tonoCad: Record<string, string> = {
+    vacio: 'text-slate-400', vencido: 'text-slate-900', sinfecha: 'text-slate-500', rojo: 'text-red-600', amarillo: 'text-amber-600', ok: 'text-teal-700',
+  };
+  const tipoTxt = producto.tipo === 'dispositivo' ? 'Dispositivo médico' : producto.tipo === 'medicamento' ? 'Medicamento' : 'Producto';
+  const lugares = producto.posiciones ?? [];
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-end sm:items-center justify-center sm:p-4">
-      <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl fade-up max-h-[95vh] flex flex-col">
-        <div className={`${cabecera[estado]} text-white px-6 pt-5 pb-6 relative`}>
-          <button onClick={onClose} className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 text-lg">✕</button>
-          <div className="text-xs font-semibold uppercase tracking-widest opacity-80">
-            {producto.tipo === 'dispositivo' ? 'Dispositivo médico' : producto.tipo === 'medicamento' ? 'Medicamento' : 'Etiqueta virtual'}
-            {producto.codigo ? ` · ${producto.codigo}` : ''}{producto.codigoATC ? ` · ATC ${producto.codigoATC}` : ''}
+      <div className="bg-slate-50 w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl fade-up max-h-[95vh] flex flex-col">
+        {/* Encabezado */}
+        <div className="bg-white px-5 pt-5 pb-4 relative border-b border-slate-200">
+          <div className="absolute inset-x-0 top-0 h-1.5" style={{ background: col ?? '#0f766e' }} />
+          <button onClick={onClose} aria-label="Cerrar" className="absolute top-4 right-4 w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600">✕</button>
+          <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+            <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-800">{tipoTxt}</span>
+            {producto.codigo && <span className="font-mono normal-case">{producto.codigo}</span>}
           </div>
-          <h2 className="text-2xl font-bold mt-1 leading-tight pr-10">{producto.nombre}</h2>
-          <p className="text-sm opacity-90">{[producto.concentracion, producto.formaFarmaceutica].filter(Boolean).join(' · ')}</p>
+          <h2 className="text-2xl font-bold text-slate-900 mt-2 leading-tight pr-10">{producto.nombre}</h2>
+          <p className="text-base text-slate-700 font-medium">{[producto.concentracion, producto.formaFarmaceutica].filter(Boolean).join(' · ')}</p>
           {(producto.envasePrimario || producto.presentacion) && (
-            <p className="text-xs opacity-80 mt-0.5">{[producto.envasePrimario, producto.presentacion].filter(Boolean).join(' · ')}</p>
+            <p className="text-sm text-slate-500 mt-0.5">{[producto.envasePrimario, producto.presentacion].filter(Boolean).join(' · ')}</p>
           )}
-          {producto.codigoFicha && <p className="text-[11px] opacity-75 mt-0.5">Ficha MSP: {producto.codigoFicha}</p>}
-          {distintivo(producto) && <div className="mt-2"><Circulo p={producto} /></div>}
-          <div className="mt-5 flex items-end justify-between gap-4">
-            <div>
-              <div className="text-4xl font-bold leading-none">{total}</div>
-              <div className="text-xs opacity-90 mt-1">{producto.unidad} en total{bajo ? ` · bajo el mínimo (${producto.stockMinimo})` : ''}</div>
-            </div>
-            <div className="text-right">
-              <div className="text-xs opacity-80">Próxima caducidad</div>
-              <div className="text-lg font-bold">{proximo ? fmtFecha(proximo.vencimiento) : '—'}</div>
-              {proximo && <div className="text-xs opacity-90">en {diasParaVencer(proximo.vencimiento)} días</div>}
-            </div>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[11px] text-slate-400 font-mono">
+            {producto.codigoATC && <span>ATC {producto.codigoATC}</span>}
+            {producto.codigoFicha && <span>Ficha {producto.codigoFicha}</span>}
           </div>
         </div>
 
-        <div className="p-5 overflow-y-auto flex-1">
-          <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Lotes · FEFO (primero el que caduca antes)</div>
-          {ls.length === 0 && <p className="text-sm text-slate-400 text-center py-6">Sin stock registrado.</p>}
-          <div className="space-y-2">
-            {ls.map((l, i) => {
-              const s = semaforo(l.vencimiento);
-              const sugerido = l.id === proximo?.id;
-              return (
-                <div key={l.id} className={`rounded-xl border p-3 flex items-center gap-3 ${sugerido ? 'border-teal-300 bg-teal-50' : 'border-slate-200 bg-slate-50'}`}>
-                  <div className={`w-1.5 self-stretch rounded-full ${s === 'vencido' ? 'bg-slate-800' : s === 'rojo' ? 'bg-red-500' : s === 'amarillo' ? 'bg-yellow-400' : 'bg-teal-500'}`} />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs text-slate-500">LOTE {i + 1}</span>
-                      <span className="font-mono font-bold text-slate-800">{l.lote}</span>
-                      {sugerido && <span className="text-[10px] font-bold bg-teal-700 text-white px-1.5 py-0.5 rounded">USAR PRIMERO</span>}
+        <div className="overflow-y-auto flex-1">
+          {/* Distintivo de la norma */}
+          {d && col && (
+            <div className="mx-4 mt-4 rounded-2xl p-3.5 flex items-center gap-3 text-white shadow-sm" style={{ background: col }}>
+              <div className="w-11 h-11 rounded-full border-[3px] border-white flex items-center justify-center text-xl font-black shrink-0">!</div>
+              <div>
+                <div className="font-extrabold text-sm tracking-wide">{DISTINTIVO_TXT[d].t}</div>
+                <div className="text-xs opacity-95 leading-snug">{DISTINTIVO_TXT[d].d}</div>
+              </div>
+            </div>
+          )}
+
+          {/* Resumen */}
+          <div className="grid grid-cols-2 gap-3 px-4 mt-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Stock</div>
+              <div className={`text-3xl font-bold mt-1 ${total === 0 || bajo ? 'text-red-600' : 'text-slate-900'}`}>{total}</div>
+              <div className="text-xs text-slate-500">{producto.unidad}{bajo ? ` · mínimo ${producto.stockMinimo}` : ''}</div>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Próxima caducidad</div>
+              <div className={`text-lg font-bold mt-1.5 leading-tight ${tonoCad[estado]}`}>
+                {estado === 'vacio' ? '—' : estado === 'vencido' ? 'Vencido' : estado === 'sinfecha' ? 'Sin registrar' : fmtFecha(proximo!.vencimiento)}
+              </div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                {dias !== null ? (dias === 0 ? 'caduca hoy' : `en ${dias} días`) : estado === 'sinfecha' ? 'registre lote y fecha' : ''}
+              </div>
+            </div>
+          </div>
+          {vencidos.length > 0 && (
+            <div className="mx-4 mt-3 rounded-xl bg-slate-900 text-white text-sm px-3 py-2 font-semibold">⚠ {vencidos.length} lote(s) vencido(s): retirar y no dispensar.</div>
+          )}
+
+          {/* Ubicación */}
+          {lugares.length > 0 && (
+            <div className="px-4 mt-4">
+              <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Dónde está</div>
+              <div className="flex flex-wrap gap-1.5">
+                {lugares.map((x, k) => (
+                  <span key={k} className="text-xs bg-white border border-slate-200 rounded-lg px-2 py-1"><span className="text-slate-500">{x.area}</span> · <b className="font-mono text-slate-800">{textoPosicion(x)}</b></span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Lotes */}
+          <div className="px-4 mt-4 pb-4">
+            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Lotes · se usa primero el que caduca antes</div>
+            {ls.length === 0 && <p className="text-sm text-slate-400 text-center py-6 bg-white rounded-2xl border border-slate-200">Sin stock registrado.</p>}
+            <div className="space-y-2">
+              {ls.map(l => {
+                const sf = sinFecha(l.vencimiento);
+                const s = semaforo(l.vencimiento);
+                const sugerido = l.id === proximo?.id;
+                const porAsignar = l.lote === LOTE_POR_ASIGNAR;
+                const barra = sf ? 'bg-slate-300' : s === 'vencido' ? 'bg-slate-900' : s === 'rojo' ? 'bg-red-500' : s === 'amarillo' ? 'bg-yellow-400' : 'bg-teal-500';
+                return (
+                  <div key={l.id} className={`bg-white rounded-2xl border p-3 flex items-center gap-3 ${sugerido ? 'border-teal-400 ring-1 ring-teal-400' : 'border-slate-200'}`}>
+                    <div className={`w-1.5 self-stretch rounded-full ${barra}`} />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {porAsignar
+                          ? <span className="text-sm font-semibold text-slate-500 italic">Lote por asignar</span>
+                          : <span className="font-mono font-bold text-slate-800">Lote {l.lote}</span>}
+                        {sugerido && ls.length > 1 && <span className="text-[10px] font-bold bg-teal-700 text-white px-1.5 py-0.5 rounded">USAR PRIMERO</span>}
+                      </div>
+                      <div className="text-xs text-slate-500 truncate">{l.ubicacion}</div>
+                      {sf
+                        ? <span className="inline-block mt-1 text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-medium">Caducidad sin registrar</span>
+                        : <span className={`inline-block mt-1 text-[11px] px-2 py-0.5 rounded-full font-semibold ${SEMAFORO_INFO[s].cls}`}>Caduca {fmtFecha(l.vencimiento)} · {SEMAFORO_INFO[s].label}</span>}
                     </div>
-                    <div className="text-xs text-slate-500 truncate">{l.ubicacion} · caduca {fmtFecha(l.vencimiento)}</div>
-                    <span className={`inline-block mt-1 text-[11px] px-2 py-0.5 rounded-full font-semibold ${SEMAFORO_INFO[s].cls}`}>{SEMAFORO_INFO[s].label}</span>
+                    <div className="text-right">
+                      <div className="text-2xl font-bold text-slate-800 leading-none">{l.cantidad}</div>
+                      <button onClick={() => onSalida(l)} className="mt-1 text-xs font-semibold text-red-600 hover:underline">Sacar</button>
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <div className="text-xl font-bold text-slate-800">{l.cantidad}</div>
-                    <button onClick={() => onSalida(l)} className="text-xs font-semibold text-red-600 hover:underline">Sacar</button>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        <div className="p-4 border-t border-slate-100 grid grid-cols-2 gap-2">
-          <button onClick={onEntrada} className="py-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold">＋ Entrada</button>
-          <button onClick={() => proximo && onSalida(proximo)} disabled={!proximo} className="py-3 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-40">− Salida</button>
+        <div className="p-4 bg-white border-t border-slate-200 grid grid-cols-2 gap-2">
+          <button onClick={onEntrada} className="py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold">＋ Entrada</button>
+          <button onClick={() => proximo && onSalida(proximo)} disabled={!proximo} className="py-3 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-40">− Salida</button>
         </div>
       </div>
     </div>
