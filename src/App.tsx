@@ -39,6 +39,7 @@ import ComplianceReport from './components/ComplianceReport';
 import CalibrationHistory from './components/CalibrationHistory';
 import LimpiezaHistory from './components/LimpiezaHistory';
 import PublicReportPage from './components/PublicReportPage';
+import InventarioPublico from './components/InventarioPublico';
 import { QRCodeSVG } from 'qrcode.react';
 
 function clearUnlockedNombres<T extends { dia: number; nombre: string }>(entries: T[], locked: Set<number>): T[] {
@@ -1772,6 +1773,10 @@ export default function App() {
         </div>
       </div>
     );
+  }
+
+  if (!currentUser && (etiquetaQR || perchaQR)) {
+    return <InventarioPublico etiqueta={etiquetaQR} percha={perchaQR} onLogin={cerrarEtiquetaQR} />;
   }
 
   if (!currentUser) {
