@@ -442,3 +442,26 @@ export async function fsImportData(rows: ExportRow[]): Promise<void> {
     }
   }
 }
+
+// ─── Meses pendientes de cierre (para el responsable técnico) ─────────────────
+
+export interface MesPendiente { termoId: string; year: number; month: number; diasConDatos: number }
+
+/** Meses anteriores al actual con registros y sin validación (cierre) firmado. */
+export async function fsLoadMesesPendientes(termoIds: string[]): Promise<MesPendiente[]> {
+  const ids = new Set(termoIds);
+  const now = new Date();
+  const actual = now.getFullYear() * 100 + now.getMonth() + 1;
+  const snap = await getDocs(collection(db, 'registros'));
+  const out: MesPendiente[] = [];
+  snap.forEach(d => {
+    const r = d.data() as (Anexo10Data | Anexo11Data) & { termoId?: string; year?: number; month?: number };
+    if (!r.termoId || !ids.has(r.termoId) || !r.year || !r.month) return;
+    if (r.year * 100 + r.month >= actual || r.validacion) return;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const dias = ((r.entries ?? []) as any[]).filter(e => typeof e.tempManana === 'string' && e.tempManana.trim() !== '' || typeof e.tempTarde === 'string' && e.tempTarde.trim() !== '').length;
+    if (dias === 0) return;
+    out.push({ termoId: r.termoId, year: r.year, month: r.month, diasConDatos: dias });
+  });
+  return out.sort((a, b) => (a.year * 100 + a.month) - (b.year * 100 + b.month));
+}

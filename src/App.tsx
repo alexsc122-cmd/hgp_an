@@ -10,7 +10,7 @@ import {
 import {
   fsLoadTermos, fsSaveTermo, fsDeleteTermo,
   fsLoadUsuarios,
-  fsLoadRegistro, fsSaveRegistro, fsBackupRegistro, fsLoadBackup,
+  fsLoadRegistro, fsSaveRegistro, fsLoadMesesPendientes, fsBackupRegistro, fsLoadBackup,
   fsLoadLockedDays, fsSaveLockedDays,
   fsGetMonthsWithData,
   fsLoadUbicaciones, fsSaveUbicacion, fsDeleteUbicacion, fsRenameUbicacion,
@@ -569,7 +569,7 @@ interface DashboardProps {
   config: AppConfig;
   onConfigSave: (c: AppConfig) => void;
   currentUser: Usuario;
-  onView: (t: Termohigrometro) => void;
+  onView: (t: Termohigrometro, mes?: { year: number; month: number }) => void;
   onAdd: () => void;
   onEdit: (t: Termohigrometro) => void;
   onDelete: (id: string) => void;
@@ -579,6 +579,54 @@ interface DashboardProps {
   onUbicacionRename?: (oldNombre: string, newNombre: string) => void;
   exceptionalDays: ExceptionalDay[];
   onExceptionalDaysChange: (days: ExceptionalDay[]) => void;
+}
+
+// ─── Panel: meses por cerrar (responsable técnico) ────────────────────────────
+
+function MesesPorCerrar({ termos, onAbrir }: { termos: Termohigrometro[]; onAbrir: (t: Termohigrometro, mes: { year: number; month: number }) => void }) {
+  const [items, setItems] = useState<Awaited<ReturnType<typeof fsLoadMesesPendientes>> | null>(null);
+  const [abierto, setAbierto] = useState(true);
+  const ids = termos.map(t => t.id).sort().join(',');
+  useEffect(() => {
+    fsLoadMesesPendientes(ids.split(',')).then(setItems).catch(() => setItems([]));
+  }, [ids]);
+  if (!items) return <div className="mb-6 bg-white border border-slate-200 rounded-xl p-4 text-sm text-slate-400">Buscando meses por cerrar…</div>;
+  if (items.length === 0) return (
+    <div className="mb-6 bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-sm text-emerald-800 flex items-center gap-2">✅ <span><b>Todo al día:</b> no hay meses anteriores pendientes de cierre.</span></div>
+  );
+  const byTermo = new Map(termos.map(t => [t.id, t]));
+  return (
+    <div className="mb-6 bg-white border border-amber-300 rounded-xl shadow-sm overflow-hidden">
+      <button onClick={() => setAbierto(a => !a)} className="w-full flex items-center justify-between px-5 py-3 bg-amber-50 text-left">
+        <div>
+          <div className="font-bold text-amber-900">✍️ Meses por cerrar <span className="ml-1 bg-amber-600 text-white text-xs rounded-full px-2 py-0.5">{items.length}</span></div>
+          <div className="text-xs text-amber-800">Meses anteriores con registros que aún no tienen la firma de cierre del responsable técnico.</div>
+        </div>
+        <span className="text-amber-700 text-sm">{abierto ? '▲' : '▼'}</span>
+      </button>
+      {abierto && (
+        <div className="divide-y divide-slate-100">
+          {items.map(it => {
+            const t = byTermo.get(it.termoId)!;
+            return (
+              <div key={`${it.termoId}-${it.year}-${it.month}`} className="px-5 py-3 flex items-center gap-3 flex-wrap">
+                <div className="w-28 shrink-0">
+                  <div className="font-semibold text-slate-800">{MESES[it.month - 1]}</div>
+                  <div className="text-xs text-slate-500">{it.year}</div>
+                </div>
+                <div className="flex-1 min-w-[160px]">
+                  <div className="text-sm font-medium text-slate-800">{t.tipo === 'ambiental' ? '🌡️' : '❄️'} {t.nombre} <span className="text-slate-400 font-normal">· N° {t.numero}</span></div>
+                  <div className="text-xs text-slate-500">{t.ubicacion} · {it.diasConDatos} días con registro</div>
+                </div>
+                <button onClick={() => onAbrir(t, { year: it.year, month: it.month })}
+                  className="bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold px-4 py-2 rounded-lg">Revisar y cerrar →</button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onView, onAdd, onEdit, onDelete, onReport, onUbicacionRename, exceptionalDays, onExceptionalDaysChange }: DashboardProps) {
@@ -719,6 +767,7 @@ function Dashboard({ termos, ubicaciones, config, onConfigSave, currentUser, onV
         {/* ─── Equipos tab ─── */}
         {tab === 'equipos' && (
           <>
+            {(isAdmin || currentUser.rol === 'validador') && termos.length > 0 && <MesesPorCerrar termos={termos} onAbrir={onView} />}
             <div className="flex items-center justify-between mb-6">
               <div>
                 <h1 className="text-2xl font-bold text-teal-900">Equipos registrados</h1>
@@ -905,9 +954,10 @@ interface RegistroScreenProps {
   config: AppConfig;
   onBack: () => void;
   exceptionalDays: ExceptionalDay[];
+  mesInicial?: { year: number; month: number } | null;
 }
 
-function RegistroScreen({ termo, currentUser, config, onBack, exceptionalDays }: RegistroScreenProps) {
+function RegistroScreen({ termo, currentUser, config, onBack, exceptionalDays, mesInicial }: RegistroScreenProps) {
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonthNum = now.getMonth() + 1;
@@ -1201,6 +1251,15 @@ function RegistroScreen({ termo, currentUser, config, onBack, exceptionalDays }:
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lockedDays11, lockedAt11, termo.id]);
+
+  // Abrir directamente en un mes (desde "Meses por cerrar")
+  const mesInicialAplicado = useRef(false);
+  useEffect(() => {
+    if (loading || mesInicialAplicado.current || !mesInicial) return;
+    mesInicialAplicado.current = true;
+    if (mesInicial.year !== currentYear || mesInicial.month !== currentMonthNum) handleNavigate(mesInicial.year, mesInicial.month);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
 
   // Navigation handler — loads data for selected year/month
   const handleNavigate = useCallback(async (year: number, month: number) => {
@@ -1616,6 +1675,7 @@ export default function App() {
       : termos.filter(t => currentUser.termosAsignados.includes(t.id))
     : [];
   const [selectedTermo, setSelectedTermo] = useState<Termohigrometro | null>(null);
+  const [mesInicial, setMesInicial] = useState<{ year: number; month: number } | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Termohigrometro | null>(null);
   const [showReport, setShowReport] = useState(false);
@@ -1750,6 +1810,7 @@ export default function App() {
         config={appConfig}
         onBack={() => setSelectedTermo(null)}
         exceptionalDays={exceptionalDays}
+        mesInicial={mesInicial}
       />
     );
   }
@@ -1772,7 +1833,7 @@ export default function App() {
         config={appConfig}
         onConfigSave={setAppConfig}
         currentUser={currentUser}
-        onView={setSelectedTermo}
+        onView={(t, mes) => { setMesInicial(mes ?? null); setSelectedTermo(t); }}
         onAdd={() => { setEditTarget(null); setModalOpen(true); }}
         onEdit={t => { setEditTarget(t); setModalOpen(true); }}
         onDelete={handleDelete}
