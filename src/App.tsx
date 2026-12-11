@@ -1621,11 +1621,12 @@ export default function App() {
   const [showReport, setShowReport] = useState(false);
   // QR de percha: /?etiqueta=<productoId> abre la etiqueta virtual en Inventario
   const [etiquetaQR, setEtiquetaQR] = useState<string | null>(() => new URLSearchParams(window.location.search).get('etiqueta'));
-  const [pantalla, setPantalla] = useState<Pantalla | null>(() => (etiquetaQR ? 'inventario' : null));
+  const [perchaQR, setPerchaQR] = useState<string | null>(() => new URLSearchParams(window.location.search).get('percha'));
+  const [pantalla, setPantalla] = useState<Pantalla | null>(() => (etiquetaQR || perchaQR ? 'inventario' : null));
   const cerrarEtiquetaQR = () => {
-    setEtiquetaQR(null);
+    setEtiquetaQR(null); setPerchaQR(null);
     const url = new URL(window.location.href);
-    url.searchParams.delete('etiqueta');
+    url.searchParams.delete('etiqueta'); url.searchParams.delete('percha');
     window.history.replaceState(window.history.state, '', url.pathname + url.search);
   };
 
@@ -1738,7 +1739,7 @@ export default function App() {
   }
 
   if (pantallaActual === 'inventario') {
-    return shell(<InventarioModule currentUser={currentUser} ubicaciones={ubicaciones} onHome={irAModulos} onLogout={handleLogout} etiquetaInicial={etiquetaQR} onEtiquetaCerrada={cerrarEtiquetaQR} />);
+    return shell(<InventarioModule currentUser={currentUser} ubicaciones={ubicaciones} onHome={irAModulos} onLogout={handleLogout} etiquetaInicial={etiquetaQR} perchaInicial={perchaQR} onEtiquetaCerrada={cerrarEtiquetaQR} />);
   }
 
   if (selectedTermo) {

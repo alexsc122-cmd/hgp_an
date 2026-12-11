@@ -3,7 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useReactToPrint } from 'react-to-print';
 import {
   Producto, Lote, diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha, fechaCaduca,
-  distintivo, COLOR_NORMA,
+  distintivo, COLOR_NORMA, textoPosicion,
 } from '../utils/inventario';
 
 export const urlEtiqueta = (productoId: string) =>
@@ -139,7 +139,7 @@ export function CirculoNorma({ tipo }: { tipo: 'altoRiesgo' | 'lasa' | 'electrol
 }
 
 /** Etiqueta QR de percha (virtual): el QR abre la ficha en vivo. */
-export function EtiquetaQR({ p, tam }: { p: Producto; tam: 'chica' | 'mediana' | 'grande' }) {
+export function EtiquetaQR({ p, tam, lugar }: { p: Producto; tam: 'chica' | 'mediana' | 'grande'; lugar?: string }) {
   const dims = { chica: { w: 50, h: 28, qr: 82, n: 8.5, s: 6.5 }, mediana: { w: 70, h: 38, qr: 116, n: 11, s: 8 }, grande: { w: 95, h: 50, qr: 160, n: 14, s: 10 } }[tam];
   const d = distintivo(p);
   const col = d ? COLOR_NORMA[d] : null;
@@ -150,7 +150,7 @@ export function EtiquetaQR({ p, tam }: { p: Producto; tam: 'chica' | 'mediana' |
       <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: '0.8mm' }}>
         <div style={{ fontSize: `${dims.n}pt`, fontWeight: 700, lineHeight: 1.1, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{p.nombre}</div>
         {sub && <div style={{ fontSize: `${dims.s}pt`, lineHeight: 1.1 }}>{sub}</div>}
-        <div style={{ fontSize: `${dims.s - 0.5}pt`, color: '#334155', fontFamily: 'monospace' }}>{p.codigo || p.codigoATC || ''}</div>
+        <div style={{ fontSize: `${dims.s - 0.5}pt`, color: '#334155', fontFamily: 'monospace' }}>{p.codigo || p.codigoATC || ''}{lugar && <b style={{ color: '#000' }}> · 📍{lugar}</b>}</div>
         {d && <div style={{ fontSize: `${dims.s - 1}pt`, fontWeight: 700, color: col! }}>{d === 'altoRiesgo' ? 'ALTO RIESGO' : d === 'lasa' ? 'LASA' : 'ELECTROLITO · DILUIR'}</div>}
         <div style={{ fontSize: `${dims.s - 1.5}pt`, color: '#64748b' }}>📱 Escanee: stock, lotes y caducidad</div>
       </div>
@@ -398,7 +398,12 @@ export function EtiquetasQRTab({ productos, lotes, onVer }: { productos: Product
         <div ref={ref}>
           {tipo === 'qr' && (
             <div style={{ ...flex, gap: '3mm' }}>
-              {elegidos.map(it => <div key={it.id} style={{ breakInside: 'avoid' }}><EtiquetaQR p={it.p!} tam={tamQR} /></div>)}
+              {elegidos.flatMap(it => {
+                const pos = it.p!.posiciones ?? [];
+                return pos.length === 0
+                  ? [<div key={it.id} style={{ breakInside: 'avoid' }}><EtiquetaQR p={it.p!} tam={tamQR} /></div>]
+                  : pos.map((x, k) => <div key={`${it.id}-${k}`} style={{ breakInside: 'avoid' }}><EtiquetaQR p={it.p!} tam={tamQR} lugar={textoPosicion(x)} /></div>);
+              })}
             </div>
           )}
           {tipo === 'estanteria' && (

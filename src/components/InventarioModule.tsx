@@ -2,15 +2,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { Usuario } from '../types';
 import { EtiquetaVirtual, EtiquetasQRTab } from './InventarioEtiquetas';
 import ImportarSaldoModal from './ImportarSaldoModal';
+import { PerchasTab, PerchaVirtual } from './InventarioPerchas';
 import {
   Producto, Lote, Movimiento, CocheParo, CocheItem, TipoMovimiento, StockError,
-  invLoadProductos, invLoadLotes, invLoadMovimientos, invLoadCoches,
+  invLoadProductos, invLoadLotes, invLoadMovimientos, invLoadCoches, invLoadPerchas, Percha,
   invSaveProducto, invDeleteProducto, invSaveCoche, invDeleteCoche,
   invEntrada, invSalida, invTransferencia, invAjuste,
-  diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha, FORMAS_FARMACEUTICAS, distintivo, COLOR_NORMA, sinFecha, LOTE_POR_ASIGNAR, invAsignarLote,
+  diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha, FORMAS_FARMACEUTICAS, distintivo, COLOR_NORMA, sinFecha, Posicion, textoPosicion, LOTE_POR_ASIGNAR, invAsignarLote,
 } from '../utils/inventario';
 
-type Tab = 'alertas' | 'stock' | 'coches' | 'etiquetas' | 'movimientos' | 'productos';
+type Tab = 'alertas' | 'stock' | 'coches' | 'etiquetas' | 'perchas' | 'movimientos' | 'productos';
 
 const input = 'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400';
 const label = 'block text-xs font-semibold text-gray-600 mb-1';
@@ -255,7 +256,7 @@ function MovimientoModal({ tipo, productos, lotes, ubicaciones, usuario, inicial
 
 // ─── Modal de producto ────────────────────────────────────────────────────────
 
-function ProductoModal({ inicial, onClose, onSaved }: { inicial: Producto | null; onClose: () => void; onSaved: (p: Producto) => void }) {
+function ProductoModal({ inicial, areas, perchas, onClose, onSaved }: { inicial: Producto | null; areas: string[]; perchas: Percha[]; onClose: () => void; onSaved: (p: Producto) => void }) {
   const [p, setP] = useState<Producto>(inicial ?? {
     id: `${Date.now()}`, nombre: '', presentacion: '', concentracion: '', unidad: 'unidades',
     stockMinimo: 0, activo: true, creadoEn: new Date().toISOString(),
@@ -275,6 +276,7 @@ function ProductoModal({ inicial, onClose, onSaved }: { inicial: Producto | null
       unidad: t(p.unidad) || 'unidades', stockMinimo: Math.max(0, Math.floor(Number(p.stockMinimo) || 0)),
       codigoATC: t(p.codigoATC).toUpperCase(), formaFarmaceutica: t(p.formaFarmaceutica), envasePrimario: t(p.envasePrimario),
       altoRiesgo: !!p.altoRiesgo, lasa: !!p.lasa, electrolito: !!p.electrolito,
+      posiciones: (p.posiciones ?? []).map(x => ({ area: t(x.area), percha: t(x.percha).toUpperCase(), nivel: t(x.nivel) })).filter(x => x.area && x.percha),
     };
     try { await invSaveProducto(limpio); onSaved(limpio); }
     catch { setError('No se pudo guardar.'); }
@@ -333,6 +335,35 @@ function ProductoModal({ inicial, onClose, onSaved }: { inicial: Producto | null
         </div>
       </div>
       {avisoAbrev && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">⚠ Parece haber abreviaturas o símbolos (mg, mL, %, /…). El manual pide escribirlos completos.</p>}
+
+      <div>
+        <label className={label}>Ubicación física <span className="font-normal text-slate-400">— una etiqueta por cada lugar donde se guarda</span></label>
+        <div className="space-y-2">
+          {(p.posiciones ?? []).map((pos, i) => {
+            const upd = (k: keyof Posicion, v: string) => set('posiciones', (p.posiciones ?? []).map((x, j) => j === i ? { ...x, [k]: v } : x));
+            return (
+              <div key={i} className="grid grid-cols-[1fr_90px_90px_28px] gap-2 items-center">
+                <input list="areas-inv" value={pos.area} onChange={e => upd('area', e.target.value)} className={input} placeholder="Área (Bodega)" />
+                <select value={pos.percha} onChange={e => { const pc = perchas.find(x => x.codigo === e.target.value); set('posiciones', (p.posiciones ?? []).map((x, j) => j === i ? { ...x, percha: e.target.value, area: pc?.area ?? x.area, nivel: '' } : x)); }} className={input}>
+                  <option value="">Percha…</option>
+                  {perchas.filter(pc => !pos.area || pc.area === pos.area).map(pc => <option key={pc.id} value={pc.codigo}>{pc.codigo}</option>)}
+                  {pos.percha && !perchas.some(pc => pc.codigo === pos.percha) && <option value={pos.percha}>{pos.percha}</option>}
+                </select>
+                <select value={pos.nivel} onChange={e => upd('nivel', e.target.value)} className={input}>
+                  <option value="">Nivel</option>
+                  {Array.from({ length: perchas.find(pc => pc.codigo === pos.percha)?.niveles ?? 0 }, (_, k) => <option key={k} value={String(k + 1)}>N{k + 1}</option>)}
+                  {pos.nivel && !(perchas.find(pc => pc.codigo === pos.percha)?.niveles! >= Number(pos.nivel)) && <option value={pos.nivel}>{pos.nivel}</option>}
+                </select>
+                <button type="button" onClick={() => set('posiciones', (p.posiciones ?? []).filter((_, j) => j !== i))} className="text-red-500">✕</button>
+              </div>
+            );
+          })}
+          <button type="button" onClick={() => set('posiciones', [...(p.posiciones ?? []), { area: areas.find(a => /bodega/i.test(a)) ?? areas[0] ?? 'Bodega', percha: '', nivel: '' }])}
+            className="text-xs font-semibold text-teal-700 hover:underline">＋ Agregar lugar</button>
+          {perchas.length === 0 && <p className="text-xs text-amber-700">Primero registre las perchas en la pestaña <b>Perchas</b>.</p>}
+          <datalist id="areas-inv">{areas.map(a => <option key={a} value={a} />)}</datalist>
+        </div>
+      </div>
 
       <div>
         <label className={label}>Clasificación de seguridad</label>
@@ -459,10 +490,11 @@ function AsignarLoteModal({ origen, producto, usuario, onClose, onDone }: { orig
 
 // ─── Módulo principal ─────────────────────────────────────────────────────────
 
-export default function InventarioModule({ currentUser, ubicaciones, etiquetaInicial, onEtiquetaCerrada }: {
+export default function InventarioModule({ currentUser, ubicaciones, etiquetaInicial, perchaInicial, onEtiquetaCerrada }: {
   currentUser: Usuario;
   ubicaciones: string[];
   etiquetaInicial?: string | null;
+  perchaInicial?: string | null;
   onEtiquetaCerrada?: () => void;
   onHome?: () => void;
   onLogout: () => void;
@@ -483,12 +515,15 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
   const [filtroUbic, setFiltroUbic] = useState('');
   const [filtroMovProd, setFiltroMovProd] = useState('');
   const [etiqueta, setEtiqueta] = useState<string | null>(etiquetaInicial ?? null);
+  const [perchas, setPerchas] = useState<Percha[]>([]);
+  const [perchaVer, setPerchaVer] = useState<string | null>(perchaInicial ?? null);
   const cerrarEtiqueta = () => { setEtiqueta(null); onEtiquetaCerrada?.(); };
 
   const recargar = async () => {
     try {
       const [p, l, m, c] = await Promise.all([invLoadProductos(), invLoadLotes(), invLoadMovimientos(), invLoadCoches()]);
       setProductos(p); setLotes(l); setMovs(m); setCoches(c);
+      invLoadPerchas().then(setPerchas).catch(() => setPerchas([]));
     } catch {
       alert('Error al cargar el inventario. Verifica tu conexión.');
     } finally {
@@ -572,6 +607,7 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
     { id: 'stock', label: 'Stock' },
     { id: 'coches', label: 'Coches de paro', badge: cochesConProblema },
     { id: 'etiquetas', label: 'Etiquetas' },
+    { id: 'perchas', label: 'Perchas' },
     { id: 'movimientos', label: 'Kardex' },
     { id: 'productos', label: 'Productos' },
   ];
@@ -820,6 +856,8 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
         {tab === 'etiquetas' && <EtiquetasQRTab productos={productos} lotes={lotes} onVer={setEtiqueta} />}
 
         {/* ─── Kardex ─── */}
+        {tab === 'perchas' && <PerchasTab perchas={perchas} productos={productos} lotes={lotes} areas={todasUbic} puedeAdministrar={puedeAdministrar} onChange={setPerchas} onVer={setPerchaVer} />}
+
         {tab === 'movimientos' && (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row gap-2">
@@ -883,6 +921,7 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
                         {p.codigo && <span className="text-xs text-slate-500 mr-1.5 font-mono">{p.codigo}</span>}
                         {nombreProducto(p)}{!p.activo && ' (inactivo)'} <Distintivo p={p} />
                         {p.nombreOriginal && <div className="text-[11px] text-slate-400">Sistema: {p.nombreOriginal}</div>}
+                        {(p.posiciones ?? []).length > 0 && <div className="text-[11px] text-teal-700">📍 {(p.posiciones ?? []).map(x => `${x.area} · ${textoPosicion(x)}`).join(' | ')}</div>}
                       </td>
                       <td className="px-4 py-2">{p.unidad}</td>
                       <td className="px-4 py-2 text-right font-semibold">{totalPorProducto.get(p.id) ?? 0}</td>
@@ -910,6 +949,10 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
         </>)}
       </main>
 
+      {perchaVer && !etiqueta && !mov && !loading && (
+        <PerchaVirtual percha={perchas.find(x => x.codigo === perchaVer)} codigo={perchaVer} productos={productos} lotes={lotes}
+          onClose={() => { setPerchaVer(null); onEtiquetaCerrada?.(); }} onVerProducto={setEtiqueta} />
+      )}
       {etiqueta && !mov && (
         <EtiquetaVirtual
           producto={productos.find(p => p.id === etiqueta)}
@@ -935,7 +978,7 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
           onClose={() => setImportar(false)} onDone={() => { setImportar(false); recargar(); }} />
       )}
       {prodModal && (
-        <ProductoModal inicial={prodModal === 'nuevo' ? null : prodModal} onClose={() => setProdModal(null)}
+        <ProductoModal inicial={prodModal === 'nuevo' ? null : prodModal} areas={todasUbic} perchas={perchas} onClose={() => setProdModal(null)}
           onSaved={p => { setProductos(prev => [...prev.filter(x => x.id !== p.id), p].sort((a, b) => a.nombre.localeCompare(b.nombre))); setProdModal(null); }} />
       )}
       {cocheModal && (

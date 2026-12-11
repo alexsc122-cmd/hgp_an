@@ -26,6 +26,27 @@ export interface Producto {
   codigoFicha?: string;     // CUM / CUDIM de la ficha técnica MSP
   tipo?: 'medicamento' | 'dispositivo' | 'otro';
   nombreOriginal?: string;
+  /** Lugar físico asignado en cada área (una etiqueta por lugar, según norma). */
+  posiciones?: Posicion[];
+}
+
+export interface Posicion { area: string; percha: string; nivel: string }
+
+export const perchaKey = (area: string, percha: string) => `${area.trim()}|${percha.trim()}`;
+export const textoPosicion = (p: Posicion) => (p.nivel ? `${p.percha}-N${p.nivel}` : p.percha);
+export const urlPercha = (codigo: string) =>
+  `${window.location.origin}/?percha=${encodeURIComponent(codigo)}`;
+
+/** Perchas existentes (derivadas de las posiciones de los productos). */
+export function listarPerchas(productos: Producto[]): { key: string; area: string; percha: string; productos: Producto[] }[] {
+  const m = new Map<string, { key: string; area: string; percha: string; productos: Producto[] }>();
+  productos.filter(p => p.activo).forEach(p => (p.posiciones ?? []).forEach(pos => {
+    if (!pos.area || !pos.percha) return;
+    const key = perchaKey(pos.area, pos.percha);
+    if (!m.has(key)) m.set(key, { key, area: pos.area.trim(), percha: pos.percha.trim(), productos: [] });
+    if (!m.get(key)!.productos.includes(p)) m.get(key)!.productos.push(p);
+  }));
+  return [...m.values()].sort((a, b) => a.area.localeCompare(b.area) || a.percha.localeCompare(b.percha, 'es', { numeric: true }));
 }
 
 export const FORMAS_FARMACEUTICAS = [
@@ -327,4 +348,39 @@ export async function invAsignarLote(origen: Lote, producto: Producto, cantidad:
       cantidad, saldo, motivo: 'Asignación de lote y caducidad', usuario,
     } satisfies Movimiento);
   });
+}
+
+// ─── Perchas (registro de ubicaciones físicas con código) ─────────────────────
+
+export interface Percha {
+  id: string;          // = codigo
+  codigo: string;      // B-P01
+  area: string;        // Bodega
+  numero: number;      // 1
+  niveles: number;     // 4
+  descripcion: string; // "Sueros y soluciones"
+  creadoEn: string;
+}
+
+/** Prefijo del área: Bodega → B, Farmacia → F, Coche de paro 1 → CP1. */
+export function prefijoArea(area: string): string {
+  const w = area.trim().normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().split(/\s+/).filter(x => !['DE', 'DEL', 'LA', 'EL', 'Y'].includes(x));
+  if (w.length === 0) return 'X';
+  return w.map(x => /^\d+$/.test(x) ? x : x[0]).join('');
+}
+
+export const codigoPercha = (prefijo: string, numero: number) => `${prefijo}-P${String(numero).padStart(2, '0')}`;
+export const codigoPosicion = (pos: Posicion) => pos.nivel ? `${pos.percha}-N${pos.nivel}` : pos.percha;
+
+export async function invLoadPerchas(): Promise<Percha[]> {
+  const snap = await getDocs(collection(db, 'perchas'));
+  return snap.docs.map(d => d.data() as Percha).sort((a, b) => a.codigo.localeCompare(b.codigo, 'es', { numeric: true }));
+}
+
+export async function invSavePercha(p: Percha): Promise<void> {
+  await setDoc(doc(db, 'perchas', p.id), p);
+}
+
+export async function invDeletePercha(id: string): Promise<void> {
+  await deleteDoc(doc(db, 'perchas', id));
 }
