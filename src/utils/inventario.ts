@@ -36,7 +36,7 @@ export const perchaKey = (area: string, percha: string) => `${area.trim()}|${per
 export const textoPosicion = (p: Posicion) => (p.nivel ? `${p.percha}-N${p.nivel}` : p.percha);
 /** Los QR impresos siempre apuntan a producción (las vistas previas de Vercel piden login). */
 export const ORIGEN_QR = /localhost|127\.0\.0\.1/.test(window.location.hostname)
-  ? window.location.origin : 'https://registro-temperatura.vercel.app';
+  ? window.location.origin : 'https://vivens-elpuyo.vercel.app';
 
 export const urlPercha = (codigo: string) =>
   `${ORIGEN_QR}/?percha=${encodeURIComponent(codigo)}`;
