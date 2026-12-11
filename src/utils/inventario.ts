@@ -34,8 +34,12 @@ export interface Posicion { area: string; percha: string; nivel: string }
 
 export const perchaKey = (area: string, percha: string) => `${area.trim()}|${percha.trim()}`;
 export const textoPosicion = (p: Posicion) => (p.nivel ? `${p.percha}-N${p.nivel}` : p.percha);
+/** Los QR impresos siempre apuntan a producción (las vistas previas de Vercel piden login). */
+export const ORIGEN_QR = /localhost|127\.0\.0\.1/.test(window.location.hostname)
+  ? window.location.origin : 'https://registro-temperatura.vercel.app';
+
 export const urlPercha = (codigo: string) =>
-  `${window.location.origin}/?percha=${encodeURIComponent(codigo)}`;
+  `${ORIGEN_QR}/?percha=${encodeURIComponent(codigo)}`;
 
 /** Perchas existentes (derivadas de las posiciones de los productos). */
 export function listarPerchas(productos: Producto[]): { key: string; area: string; percha: string; productos: Producto[] }[] {

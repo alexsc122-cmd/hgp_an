@@ -3,11 +3,11 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useReactToPrint } from 'react-to-print';
 import {
   Producto, Lote, diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha, fechaCaduca,
-  distintivo, COLOR_NORMA, textoPosicion,
+  distintivo, COLOR_NORMA, textoPosicion, ORIGEN_QR,
 } from '../utils/inventario';
 
 export const urlEtiqueta = (productoId: string) =>
-  `${window.location.origin}/?etiqueta=${encodeURIComponent(productoId)}`;
+  `${ORIGEN_QR}/?etiqueta=${encodeURIComponent(productoId)}`;
 
 // ─── Etiqueta virtual (lo que se ve al escanear el QR de la percha) ───────────
 
