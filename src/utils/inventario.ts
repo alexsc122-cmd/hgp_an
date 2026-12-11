@@ -21,6 +21,11 @@ export interface Producto {
   altoRiesgo?: boolean;
   lasa?: boolean;
   electrolito?: boolean;
+  // ── Identificación institucional (carga de saldos) ──
+  codigo?: string;          // código interno del ítem (p. ej. MEBBAT001)
+  codigoFicha?: string;     // CUM / CUDIM de la ficha técnica MSP
+  tipo?: 'medicamento' | 'dispositivo' | 'otro';
+  nombreOriginal?: string;
 }
 
 export const FORMAS_FARMACEUTICAS = [
@@ -55,7 +60,14 @@ export interface Lote {
   ubicacion: string;
   cantidad: number;
   actualizadoEn: string;
+  /** false cuando el saldo llega a 0 (lote agotado). Se reactiva con una nueva entrada. */
+  activo?: boolean;
 }
+
+/** Fecha usada cuando el saldo se cargó sin lote/caducidad. */
+export const SIN_FECHA = '9999-12-31';
+export const LOTE_POR_ASIGNAR = 'POR ASIGNAR';
+export const sinFecha = (v: string) => !v || v.startsWith('9999');
 
 export type TipoMovimiento = 'entrada' | 'salida' | 'transferencia' | 'ajuste';
 
@@ -127,12 +139,13 @@ export const SEMAFORO_INFO: Record<Semaforo, { label: string; cls: string }> = {
 const MESES_TXT = ['ENERO','FEBRERO','MARZO','ABRIL','MAYO','JUNIO','JULIO','AGOSTO','SEPTIEMBRE','OCTUBRE','NOVIEMBRE','DICIEMBRE'];
 /** "30 OCTUBRE 2019" (formato de la etiqueta CADUCA). */
 export function fechaCaduca(v: string): string {
+  if (sinFecha(v)) return 'SIN REGISTRAR';
   const [y, m, d] = v.split('-').map(Number);
   return `${d} ${MESES_TXT[(m || 1) - 1]} ${y}`;
 }
 
 export function fmtFecha(v: string): string {
-  if (!v) return '';
+  if (sinFecha(v)) return 'Sin registrar';
   const [y, m, d] = v.split('-');
   return `${d}/${m}/${y}`;
 }
@@ -199,14 +212,14 @@ export async function invEntrada(m: BaseMov): Promise<void> {
     const ref = doc(db, 'lotes', loteId);
     const snap = await tx.get(ref);
     const prev = snap.exists() ? (snap.data() as Lote) : null;
-    if (prev && prev.vencimiento !== m.vencimiento) {
+    if (prev && prev.vencimiento !== m.vencimiento && !sinFecha(prev.vencimiento)) {
       throw new StockError(`El lote ${m.lote} ya existe en ${m.ubicacion} con vencimiento ${fmtFecha(prev.vencimiento)}. Verifica la fecha.`);
     }
     const saldo = (prev?.cantidad ?? 0) + m.cantidad;
     const now = new Date().toISOString();
     tx.set(ref, {
       id: loteId, productoId: m.producto.id, lote: m.lote.trim(), vencimiento: m.vencimiento,
-      ubicacion: m.ubicacion.trim(), cantidad: saldo, actualizadoEn: now,
+      ubicacion: m.ubicacion.trim(), cantidad: saldo, actualizadoEn: now, activo: saldo > 0,
     } satisfies Lote);
     const movId = newId();
     tx.set(doc(db, 'movimientos', movId), {
@@ -227,7 +240,7 @@ export async function invSalida(lote: Lote, producto: Producto, cantidad: number
     if (cur.cantidad < cantidad) throw new StockError(`Stock insuficiente: el lote ${cur.lote} tiene ${cur.cantidad}.`);
     const saldo = cur.cantidad - cantidad;
     const now = new Date().toISOString();
-    tx.update(ref, { cantidad: saldo, actualizadoEn: now });
+    tx.update(ref, { cantidad: saldo, actualizadoEn: now, activo: saldo > 0 });
     const movId = newId();
     tx.set(doc(db, 'movimientos', movId), {
       id: movId, fecha: now, tipo: 'salida', productoId: producto.id, productoNombre: producto.nombre,
@@ -250,11 +263,11 @@ export async function invTransferencia(lote: Lote, producto: Producto, cantidad:
     if (cur.cantidad < cantidad) throw new StockError(`Stock insuficiente: el lote ${cur.lote} tiene ${cur.cantidad}.`);
     const now = new Date().toISOString();
     const saldo = cur.cantidad - cantidad;
-    tx.update(ref, { cantidad: saldo, actualizadoEn: now });
+    tx.update(ref, { cantidad: saldo, actualizadoEn: now, activo: saldo > 0 });
     const destPrev = dsnap.exists() ? (dsnap.data() as Lote).cantidad : 0;
     tx.set(dref, {
       id: destId, productoId: producto.id, lote: cur.lote, vencimiento: cur.vencimiento,
-      ubicacion: destino.trim(), cantidad: destPrev + cantidad, actualizadoEn: now,
+      ubicacion: destino.trim(), cantidad: destPrev + cantidad, actualizadoEn: now, activo: true,
     } satisfies Lote);
     const movId = newId();
     tx.set(doc(db, 'movimientos', movId), {
@@ -275,12 +288,43 @@ export async function invAjuste(lote: Lote, producto: Producto, nuevaCantidad: n
     const diff = nuevaCantidad - cur.cantidad;
     if (diff === 0) throw new StockError('La cantidad es igual a la actual.');
     const now = new Date().toISOString();
-    tx.update(ref, { cantidad: nuevaCantidad, actualizadoEn: now });
+    tx.update(ref, { cantidad: nuevaCantidad, actualizadoEn: now, activo: nuevaCantidad > 0 });
     const movId = newId();
     tx.set(doc(db, 'movimientos', movId), {
       id: movId, fecha: now, tipo: 'ajuste', productoId: producto.id, productoNombre: producto.nombre,
       lote: cur.lote, vencimiento: cur.vencimiento, ubicacion: cur.ubicacion,
       cantidad: diff, saldo: nuevaCantidad, motivo, usuario,
+    } satisfies Movimiento);
+  });
+}
+
+/** Pasa unidades del lote “POR ASIGNAR” (saldo cargado sin lote) a un lote real con su caducidad. */
+export async function invAsignarLote(origen: Lote, producto: Producto, cantidad: number, lote: string, vencimiento: string, usuario: string): Promise<void> {
+  const destId = loteDocId(producto.id, lote, origen.ubicacion);
+  if (destId === origen.id) throw new StockError('Ingrese el número de lote real.');
+  await runTransaction(db, async tx => {
+    const ref = doc(db, 'lotes', origen.id);
+    const dref = doc(db, 'lotes', destId);
+    const [snap, dsnap] = await Promise.all([tx.get(ref), tx.get(dref)]);
+    if (!snap.exists()) throw new StockError('El lote ya no existe.');
+    const cur = snap.data() as Lote;
+    if (cur.cantidad < cantidad) throw new StockError(`Solo hay ${cur.cantidad} por asignar.`);
+    const prev = dsnap.exists() ? (dsnap.data() as Lote) : null;
+    if (prev && !sinFecha(prev.vencimiento) && prev.vencimiento !== vencimiento) {
+      throw new StockError(`El lote ${lote} ya existe con caducidad ${fmtFecha(prev.vencimiento)}.`);
+    }
+    const now = new Date().toISOString();
+    const saldo = cur.cantidad - cantidad;
+    tx.update(ref, { cantidad: saldo, actualizadoEn: now, activo: saldo > 0 });
+    tx.set(dref, {
+      id: destId, productoId: producto.id, lote: lote.trim(), vencimiento, ubicacion: origen.ubicacion,
+      cantidad: (prev?.cantidad ?? 0) + cantidad, actualizadoEn: now, activo: true,
+    } satisfies Lote);
+    const movId = newId();
+    tx.set(doc(db, 'movimientos', movId), {
+      id: movId, fecha: now, tipo: 'transferencia', productoId: producto.id, productoNombre: producto.nombre,
+      lote: cur.lote, vencimiento: vencimiento, ubicacion: origen.ubicacion, ubicacionDestino: `${origen.ubicacion} · lote ${lote.trim()}`,
+      cantidad, saldo, motivo: 'Asignación de lote y caducidad', usuario,
     } satisfies Movimiento);
   });
 }

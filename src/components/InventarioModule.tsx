@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Usuario } from '../types';
 import { EtiquetaVirtual, EtiquetasQRTab } from './InventarioEtiquetas';
+import ImportarSaldoModal from './ImportarSaldoModal';
 import {
   Producto, Lote, Movimiento, CocheParo, CocheItem, TipoMovimiento, StockError,
   invLoadProductos, invLoadLotes, invLoadMovimientos, invLoadCoches,
   invSaveProducto, invDeleteProducto, invSaveCoche, invDeleteCoche,
   invEntrada, invSalida, invTransferencia, invAjuste,
-  diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha, FORMAS_FARMACEUTICAS, distintivo, COLOR_NORMA,
+  diasParaVencer, semaforo, SEMAFORO_INFO, fmtFecha, FORMAS_FARMACEUTICAS, distintivo, COLOR_NORMA, sinFecha, LOTE_POR_ASIGNAR, invAsignarLote,
 } from '../utils/inventario';
 
 type Tab = 'alertas' | 'stock' | 'coches' | 'etiquetas' | 'movimientos' | 'productos';
@@ -33,6 +34,7 @@ export function Distintivo({ p, size = 'sm' }: { p?: Producto; size?: 'sm' | 'md
 }
 
 function Badge({ venc }: { venc: string }) {
+  if (sinFecha(venc)) return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap bg-slate-100 text-slate-500 border border-slate-200">Sin fecha</span>;
   const s = semaforo(venc);
   const d = diasParaVencer(venc);
   return (
@@ -424,6 +426,37 @@ function CocheModal({ inicial, productos, existentes, onClose, onSaved }: {
   );
 }
 
+// ─── Asignar lote real al saldo “POR ASIGNAR” ────────────────────────────────
+
+function AsignarLoteModal({ origen, producto, usuario, onClose, onDone }: { origen: Lote; producto: Producto; usuario: string; onClose: () => void; onDone: () => void }) {
+  const [lote, setLote] = useState('');
+  const [venc, setVenc] = useState('');
+  const [cant, setCant] = useState(String(origen.cantidad));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const guardar = async () => {
+    const q = Number(cant);
+    if (!lote.trim()) return setError('Ingrese el número de lote.');
+    if (!venc) return setError('Ingrese la fecha de caducidad.');
+    if (!Number.isInteger(q) || q <= 0) return setError('Cantidad inválida.');
+    setSaving(true);
+    try { await invAsignarLote(origen, producto, q, lote.trim(), venc, usuario); onDone(); }
+    catch (e) { setError(e instanceof StockError ? e.message : 'No se pudo guardar.'); setSaving(false); }
+  };
+  return (
+    <Modal titulo="Asignar lote y caducidad" onClose={onClose}
+      footer={<><button onClick={onClose} className={btnGhost}>Cancelar</button><button onClick={guardar} disabled={saving} className={btnPrimary}>{saving ? 'Guardando…' : 'Asignar'}</button></>}>
+      <p className="text-sm text-slate-600"><b>{nombreProducto(producto)}</b><br />Hay <b>{origen.cantidad}</b> {producto.unidad} cargados sin lote en {origen.ubicacion}. Repita esta acción por cada lote físico que encuentre.</p>
+      <div className="grid grid-cols-3 gap-3">
+        <div><label className={label}>N° de lote</label><input value={lote} onChange={e => setLote(e.target.value)} className={input} /></div>
+        <div><label className={label}>Caducidad</label><input type="date" value={venc} onChange={e => setVenc(e.target.value)} className={input} /></div>
+        <div><label className={label}>Cantidad</label><input type="number" min={1} max={origen.cantidad} value={cant} onChange={e => setCant(e.target.value)} className={input} /></div>
+      </div>
+      {error && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+    </Modal>
+  );
+}
+
 // ─── Módulo principal ─────────────────────────────────────────────────────────
 
 export default function InventarioModule({ currentUser, ubicaciones, etiquetaInicial, onEtiquetaCerrada }: {
@@ -443,6 +476,8 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
   const [loading, setLoading] = useState(true);
   const [mov, setMov] = useState<{ tipo: TipoMovimiento; inicial?: { productoId?: string; loteId?: string; ubicacion?: string } } | null>(null);
   const [prodModal, setProdModal] = useState<Producto | null | 'nuevo'>(null);
+  const [importar, setImportar] = useState(false);
+  const [asignar, setAsignar] = useState<{ lote: Lote; producto: Producto } | null>(null);
   const [cocheModal, setCocheModal] = useState<CocheParo | null | 'nuevo'>(null);
   const [busca, setBusca] = useState('');
   const [filtroUbic, setFiltroUbic] = useState('');
@@ -528,7 +563,7 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
 
   const q = busca.trim().toLowerCase();
   const productosStock = productos
-    .filter(p => !q || nombreProducto(p).toLowerCase().includes(q) || conStock.some(l => l.productoId === p.id && l.lote.toLowerCase().includes(q)))
+    .filter(p => !q || `${nombreProducto(p)} ${p.codigo ?? ''} ${p.nombreOriginal ?? ''}`.toLowerCase().includes(q) || conStock.some(l => l.productoId === p.id && l.lote.toLowerCase().includes(q)))
     .map(p => ({ p, ls: conStock.filter(l => l.productoId === p.id && (!filtroUbic || l.ubicacion === filtroUbic)).sort((a, b) => a.vencimiento.localeCompare(b.vencimiento)) }))
     .filter(x => x.ls.length > 0 || (!filtroUbic && x.p.activo));
 
@@ -665,7 +700,7 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
         {tab === 'stock' && (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row gap-2">
-              <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="🔍 Buscar producto o lote…" className={input} />
+              <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="🔍 Buscar por nombre, código del sistema o lote…" className={input} />
               <select value={filtroUbic} onChange={e => setFiltroUbic(e.target.value)} className={`${input} sm:w-64`}>
                 <option value="">📍 Todas las ubicaciones</option>
                 {todasUbic.map(u => <option key={u} value={u}>{u}</option>)}
@@ -700,6 +735,9 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
                           <span className="text-xs text-gray-600">vence {fmtFecha(l.vencimiento)}</span>
                           <Badge venc={l.vencimiento} />
                           <span className="ml-auto font-semibold">{l.cantidad}</span>
+                          {l.lote === LOTE_POR_ASIGNAR && (
+                            <button onClick={() => setAsignar({ lote: l, producto: p })} className="text-xs font-semibold text-teal-700 hover:underline">Asignar lote</button>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -826,7 +864,12 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
         {/* ─── Productos ─── */}
         {tab === 'productos' && (
           <div className="space-y-4">
-            {puedeAdministrar && <div className="flex justify-end"><button onClick={() => setProdModal('nuevo')} className={btnPrimary}>➕ Nuevo producto</button></div>}
+            {puedeAdministrar && (
+              <div className="flex flex-wrap justify-end gap-2">
+                <button onClick={() => setImportar(true)} className={btnGhost + ' bg-white'}>⬆ Cargar saldo (Excel)</button>
+                <button onClick={() => setProdModal('nuevo')} className={btnPrimary}>➕ Nuevo producto</button>
+              </div>
+            )}
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto">
               <table className="w-full text-sm min-w-[600px]">
                 <thead className="bg-teal-50 text-teal-900 text-xs uppercase"><tr>
@@ -837,8 +880,9 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
                   {productos.map(p => (
                     <tr key={p.id} className={p.activo ? '' : 'text-gray-400'}>
                       <td className="px-4 py-2">
-                        {p.codigoATC && <span className="text-xs text-slate-400 mr-1.5 font-mono">{p.codigoATC}</span>}
+                        {p.codigo && <span className="text-xs text-slate-500 mr-1.5 font-mono">{p.codigo}</span>}
                         {nombreProducto(p)}{!p.activo && ' (inactivo)'} <Distintivo p={p} />
+                        {p.nombreOriginal && <div className="text-[11px] text-slate-400">Sistema: {p.nombreOriginal}</div>}
                       </td>
                       <td className="px-4 py-2">{p.unidad}</td>
                       <td className="px-4 py-2 text-right font-semibold">{totalPorProducto.get(p.id) ?? 0}</td>
@@ -881,6 +925,14 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
           usuario={currentUser.nombre} onClose={() => setMov(null)}
           onDone={() => { setMov(null); recargar(); }}
         />
+      )}
+      {asignar && (
+        <AsignarLoteModal origen={asignar.lote} producto={asignar.producto} usuario={currentUser.nombre}
+          onClose={() => setAsignar(null)} onDone={() => { setAsignar(null); recargar(); }} />
+      )}
+      {importar && (
+        <ImportarSaldoModal productos={productos} lotes={lotes} ubicaciones={todasUbic} usuario={currentUser.nombre}
+          onClose={() => setImportar(false)} onDone={() => { setImportar(false); recargar(); }} />
       )}
       {prodModal && (
         <ProductoModal inicial={prodModal === 'nuevo' ? null : prodModal} onClose={() => setProdModal(null)}
