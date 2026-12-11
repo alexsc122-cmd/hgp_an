@@ -955,6 +955,7 @@ export default function InventarioModule({ currentUser, ubicaciones, etiquetaIni
       )}
       {etiqueta && !mov && (
         <EtiquetaVirtual
+          puedeMover={puedeAdministrar}
           producto={productos.find(p => p.id === etiqueta)}
           lotes={lotes}
           onClose={cerrarEtiqueta}

@@ -17,7 +17,8 @@ const DISTINTIVO_TXT = {
   electrolito: { t: 'ELECTROLITO CONCENTRADO', d: 'Debe diluirse antes de administrar. Nunca en bolo directo.' },
 } as const;
 
-export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada }: {
+export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada, puedeMover = false }: {
+  puedeMover?: boolean;
   producto: Producto | undefined;
   lotes: Lote[];
   onClose: () => void;
@@ -147,7 +148,7 @@ export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada 
                     </div>
                     <div className="text-right">
                       <div className="text-2xl font-bold text-slate-800 leading-none">{l.cantidad}</div>
-                      <button onClick={() => onSalida(l)} className="mt-1 text-xs font-semibold text-red-600 hover:underline">Sacar</button>
+                      {puedeMover && <button onClick={() => onSalida(l)} className="mt-1 text-xs font-semibold text-red-600 hover:underline">Sacar</button>}
                     </div>
                   </div>
                 );
@@ -156,10 +157,10 @@ export function EtiquetaVirtual({ producto, lotes, onClose, onSalida, onEntrada 
           </div>
         </div>
 
-        <div className="p-4 bg-white border-t border-slate-200 grid grid-cols-2 gap-2">
+        {puedeMover && <div className="p-4 bg-white border-t border-slate-200 grid grid-cols-2 gap-2">
           <button onClick={onEntrada} className="py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold">＋ Entrada</button>
           <button onClick={() => proximo && onSalida(proximo)} disabled={!proximo} className="py-3 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-40">− Salida</button>
-        </div>
+        </div>}
       </div>
     </div>
   );
