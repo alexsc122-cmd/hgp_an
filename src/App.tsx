@@ -10,7 +10,7 @@ import {
 import {
   fsLoadTermos, fsSaveTermo, fsDeleteTermo,
   fsLoadUsuarios,
-  fsLoadRegistro, fsSaveRegistro, fsLoadMesesPendientes, fsBackupRegistro, fsLoadBackup,
+  fsLoadRegistro, fsSaveRegistro, fsSaveRegistroMerge, fsLoadMesesPendientes, fsBackupRegistro, fsLoadBackup,
   fsLoadLockedDays, fsSaveLockedDays,
   fsGetMonthsWithData,
   fsLoadUbicaciones, fsSaveUbicacion, fsDeleteUbicacion, fsRenameUbicacion,
@@ -582,6 +582,22 @@ interface DashboardProps {
   onExceptionalDaysChange: (days: ExceptionalDay[]) => void;
 }
 
+// Completa los campos vacíos de la pantalla con lo que otro dispositivo guardó.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function rellenarVacios(actual: any[], remoto: any[]): any[] {
+  const porDia = new Map(remoto.map(e => [e.dia, e]));
+  return actual.map(e => {
+    const r = porDia.get(e.dia);
+    if (!r) return e;
+    const out = { ...e };
+    for (const k of Object.keys(r)) {
+      const v = out[k];
+      if ((v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) && r[k] != null && r[k] !== '') out[k] = r[k];
+    }
+    return out;
+  });
+}
+
 // ─── Panel: meses por cerrar (responsable técnico) ────────────────────────────
 
 function MesesPorCerrar({ termos, onAbrir }: { termos: Termohigrometro[]; onAbrir: (t: Termohigrometro, mes: { year: number; month: number }) => void }) {
@@ -1020,7 +1036,7 @@ function RegistroScreen({ termo, currentUser, config, onBack, exceptionalDays, m
       const updated = isAmbiental
         ? { ...anexo10, validacion: v }
         : { ...anexo11, validacion: v };
-      await fsSaveRegistro(termo.id, selectedYear, selectedMonth, updated);
+      await fsSaveRegistroMerge(termo.id, selectedYear, selectedMonth, updated);
       if (isAmbiental) setAnexo10(updated as Anexo10Data);
       else setAnexo11(updated as Anexo11Data);
       setValidacion(v);
@@ -1043,10 +1059,11 @@ function RegistroScreen({ termo, currentUser, config, onBack, exceptionalDays, m
 
   const handleRestaurar = async () => {
     if (!recoverable) return;
-    if (!window.confirm(`Se restaurarán ${recoverable.dias} días desde el respaldo. Los datos actuales del mes se reemplazarán. ¿Continuar?`)) return;
+    if (!window.confirm(`Se recuperarán los datos del respaldo (${recoverable.dias} días). Solo se completan los casilleros vacíos: nada de lo actual se borra. ¿Continuar?`)) return;
     try {
-      const restored = recoverable.data;
-      await fsSaveRegistro(termo.id, currentYear, currentMonthNum, restored);
+      const actual = isAmbiental ? anexo10 : anexo11;
+      const unido = { ...actual, entries: rellenarVacios(actual.entries, recoverable.data.entries) } as Anexo10Data | Anexo11Data;
+      const restored = await fsSaveRegistroMerge(termo.id, currentYear, currentMonthNum, unido);
       if (isAmbiental) setAnexo10(restored as Anexo10Data);
       else setAnexo11(restored as Anexo11Data);
       setValidacion((restored as Anexo10Data | Anexo11Data).validacion ?? null);
@@ -1208,8 +1225,14 @@ function RegistroScreen({ termo, currentUser, config, onBack, exceptionalDays, m
     const y = parseInt(debouncedAnexo10.header.anio);
     const m = parseInt(debouncedAnexo10.header.mes);
     if (!isNaN(y) && !isNaN(m)) {
-      fsSaveRegistro(termo.id, y, m, debouncedAnexo10).then(() => {
-        fsBackupRegistro(termo.id, y, m, debouncedAnexo10).catch(() => {});
+      fsSaveRegistroMerge(termo.id, y, m, debouncedAnexo10).then(merged => {
+        fsBackupRegistro(termo.id, y, m, merged).catch(() => {});
+        // Si otro dispositivo registró datos, mostrarlos aquí también
+        if (JSON.stringify(merged.entries) !== JSON.stringify(debouncedAnexo10.entries) || !!merged.validacion !== !!debouncedAnexo10.validacion) {
+          setAnexo10(prev => (prev.header.anio === debouncedAnexo10.header.anio && prev.header.mes === debouncedAnexo10.header.mes)
+            ? { ...prev, entries: rellenarVacios(prev.entries, merged.entries), validacion: prev.validacion ?? merged.validacion } as typeof prev : prev);
+          if (merged.validacion) setValidacion(merged.validacion);
+        }
       }).catch(() => {
         alert('Error al guardar datos de Anexo 10.');
       });
@@ -1221,8 +1244,14 @@ function RegistroScreen({ termo, currentUser, config, onBack, exceptionalDays, m
     const y = parseInt(debouncedAnexo11.header.anio);
     const m = parseInt(debouncedAnexo11.header.mes);
     if (!isNaN(y) && !isNaN(m)) {
-      fsSaveRegistro(termo.id, y, m, debouncedAnexo11).then(() => {
-        fsBackupRegistro(termo.id, y, m, debouncedAnexo11).catch(() => {});
+      fsSaveRegistroMerge(termo.id, y, m, debouncedAnexo11).then(merged => {
+        fsBackupRegistro(termo.id, y, m, merged).catch(() => {});
+        // Si otro dispositivo registró datos, mostrarlos aquí también
+        if (JSON.stringify(merged.entries) !== JSON.stringify(debouncedAnexo11.entries) || !!merged.validacion !== !!debouncedAnexo11.validacion) {
+          setAnexo11(prev => (prev.header.anio === debouncedAnexo11.header.anio && prev.header.mes === debouncedAnexo11.header.mes)
+            ? { ...prev, entries: rellenarVacios(prev.entries, merged.entries), validacion: prev.validacion ?? merged.validacion } as typeof prev : prev);
+          if (merged.validacion) setValidacion(merged.validacion);
+        }
       }).catch(() => {
         alert('Error al guardar datos de Anexo 11.');
       });

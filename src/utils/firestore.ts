@@ -1,5 +1,5 @@
 import {
-  doc, getDoc, setDoc, deleteDoc,
+  doc, getDoc, setDoc, deleteDoc, runTransaction,
   collection, getDocs, query, where, orderBy,
 } from 'firebase/firestore';
 import {
@@ -136,6 +136,39 @@ export async function fsLoadRegistro(termoId: string, year: number, month: numbe
 export async function fsSaveRegistro(termoId: string, year: number, month: number, data: Anexo10Data | Anexo11Data): Promise<void> {
   const id = registroId(termoId, year, month);
   await setDoc(doc(db, 'registros', id), { ...data, termoId, year, month });
+}
+
+// Guarda SIN pisar lo que otro dispositivo registró: une día por día y campo por
+// campo con lo que ya está en Firestore (un valor escrito nunca se borra por una
+// pestaña vieja). Tampoco quita un cierre (validacion) ya firmado.
+// Devuelve el documento unido para que la pantalla muestre los datos de todos.
+export async function fsSaveRegistroMerge<T extends Anexo10Data | Anexo11Data>(termoId: string, year: number, month: number, data: T): Promise<T> {
+  const ref = doc(db, 'registros', registroId(termoId, year, month));
+  return runTransaction(db, async tx => {
+    const snap = await tx.get(ref);
+    const remoto = snap.exists() ? (snap.data() as T) : null;
+    let merged = data;
+    if (remoto) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const porDia = new Map<number, any>(((remoto.entries ?? []) as any[]).map(e => [e.dia, e]));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const entries = (data.entries as any[]).map(e => {
+        const r = porDia.get(e.dia);
+        if (!r) return e;
+        const out = { ...e };
+        for (const k of Object.keys(r)) {
+          const v = out[k];
+          const vacio = v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+          if (vacio && r[k] !== undefined && r[k] !== null && !(typeof r[k] === 'string' && r[k].trim() === '')) out[k] = r[k];
+        }
+        return out;
+      });
+      merged = { ...data, entries, validacion: data.validacion ?? remoto.validacion } as T;
+      if (!merged.validacion) delete (merged as { validacion?: unknown }).validacion;
+    }
+    tx.set(ref, { ...merged, termoId, year, month });
+    return merged;
+  });
 }
 
 // Counts how many data cells are filled across all daily entries. Used to
